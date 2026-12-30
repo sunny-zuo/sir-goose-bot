@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { GatewayIntentBits, Partials } from 'discord.js';
 import Client from './Client';
+import UserModel from '#models/user.model';
 import { loadCustomImports } from './services/customImports';
 import { logger } from '#util/logger';
 import { register, collectDefaultMetrics } from '@prometheus-io/client';
@@ -26,6 +27,7 @@ async function init(): Promise<void> {
 
     if (!process.env.MONGO_URI) throw new Error('MONGO_URI is required');
     await mongoose.connect(process.env.MONGO_URI);
+    await UserModel.init();
     logger.info('Successfully connected to MongoDB database');
 
     loadCustomImports();

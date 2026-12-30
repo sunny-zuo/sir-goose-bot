@@ -40,6 +40,17 @@ const schema = new Schema<User>(
     }
 );
 
+// Concurrent first requests can both try to insert a profile. Protect pending links
+// without requiring historical profiles to be deduplicated during this rollout.
+schema.index(
+    { discordId: 1 },
+    {
+        name: 'one_pending_link_per_discord_user',
+        unique: true,
+        partialFilterExpression: { verifyLinkHash: { $exists: true } },
+    }
+);
+
 const UserModel = model<User>('User', schema);
 
 export default UserModel;

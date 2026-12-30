@@ -51,7 +51,7 @@ Use `npm ci` for the locked dependency set. The project disables install scripts
 
 ### Upgrading the verification bot
 
-- Use a supported MongoDB deployment. The [MongoDB driver requires server version 4.4 or later](https://www.mongodb.com/docs/drivers/node/current/reference/upgrade/).
+- Use a supported MongoDB deployment. The [MongoDB driver requires server version 4.4 or later](https://www.mongodb.com/docs/drivers/node/current/reference/upgrade/). The database user needs permission to create indexes. Startup waits for a unique index that limits each Discord user to one pending link.
 - Deploy the bot and web routes together. Buttons issued before this upgrade stop working. Members can use `/verify` or `/reverify` to request a new link. Existing profiles, imported roster hashes and assigned roles carry over.
 - Each link works for six hours from issue, until replaced, or until a successful sign-in, whichever comes first. Finish Microsoft sign-in in the same browser with cookies enabled. Keep verification URLs, OAuth queries and cookies out of reverse proxy logs.
 - The app no longer reads `AES_PASSPHRASE`. Keep the previous setting available if you need to roll back the release.

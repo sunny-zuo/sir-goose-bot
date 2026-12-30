@@ -42,6 +42,7 @@ beforeAll(async () => {
     process.env = { ...originalEnv, CLIENT_ID: 'test', CLIENT_SECRET: 'test-secret', TENANT_ID: 'test', SERVER_URI: 'https://example.com' };
     mongo = await MongoMemoryServer.create();
     await connect(mongo.getUri());
+    await UserModel.init();
     server = new WebApp({} as Client).app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -136,6 +137,15 @@ it('rejects retired buttons, missing cookies, different browsers and mismatched 
     expect(await complete({ ...session, state: 'wrong' })).toContain('/verify');
     expect(provider).not.toHaveBeenCalled();
     expect(await complete(session)).toBe(success);
+});
+
+it('keeps one user and one valid button when first-time requests overlap', async () => {
+    await UserModel.deleteMany({});
+    const links = await Promise.all(Array.from({ length: 6 }, () => issueVerificationLink(discordId)));
+    expect(await UserModel.countDocuments({ discordId })).toBe(1);
+    const responses = await Promise.all(links.map(visit));
+    expect(responses.filter((response) => response.status === 302)).toHaveLength(1);
+    await Promise.all(responses.map((response) => response.body?.cancel()));
 });
 
 it('rejects a replaced link and its pending sign-in', async () => {
