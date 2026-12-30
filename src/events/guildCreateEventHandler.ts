@@ -21,7 +21,7 @@ export class GuildCreateEventHandler implements EventHandler {
             if (log && log.target && log.target.id === this.client.user?.id) {
                 botInviter = log.executor;
             }
-        } catch (e) {}
+        } catch {}
 
         logger.info({
             event: { name: this.eventName, guild: { id: guild.id, name: guild.name }, user: { id: botInviter?.id ?? 'unknown' } },

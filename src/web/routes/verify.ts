@@ -1,40 +1,40 @@
-import { AES, enc } from 'crypto-js';
 import express from 'express';
-import UserModel from '#models/user.model';
+import { LINK_LIFETIME_MS, startSignIn } from '#services/verificationLinks';
 
 const router = express.Router();
 
-router.get('/:encodedId', async (req, res) => {
-    if (!process.env.AES_PASSPHRASE || !process.env.TENANT_ID || !process.env.CLIENT_ID || !process.env.SERVER_URI) {
-        res.send(
-            `The bot configuration was not setup correctly. Please notify the support server (https://discord.gg/KHByMmrrw2) so that it can be fixed.`
-        );
+export const browserCookie = '__Host-sir-goose';
+export const cookieOptions = { secure: true, httpOnly: true, sameSite: 'lax', path: '/' } as const;
+export const invalidLink =
+    'This verification link has expired or is no longer valid. Run /verify in Discord for a new link, or /reverify if you’ve already linked your account.';
+export const missingSettings =
+    'Verification is not configured correctly. Please notify the support server (https://discord.gg/KHByMmrrw2).';
+
+router.get('/:link', async (req, res) => {
+    const { TENANT_ID, CLIENT_ID, SERVER_URI } = process.env;
+    if (!TENANT_ID || !CLIENT_ID || !SERVER_URI || !process.env.CLIENT_SECRET) {
+        res.send(missingSettings);
         return;
     }
 
-    if (req.params.encodedId) {
-        let decodedUID: string;
-
-        try {
-            decodedUID = AES.decrypt(req.params.encodedId.replace(/_/g, '/').replace(/-/g, '+'), process.env.AES_PASSPHRASE).toString(
-                enc.Utf8
-            );
-            if (!decodedUID.endsWith('-sebot')) throw new Error('Malformed verification link');
-        } catch (e) {
-            res.send('Error: The link you followed appears to be malformed. Try requesting a new verification link.');
-            return;
-        }
-
-        const discordId = decodedUID.replace('-sebot', '');
-
-        await UserModel.updateOne({ discordId: discordId }, { $set: { verifiedClickedAt: new Date() } });
-
-        res.redirect(
-            `https://login.microsoftonline.com/${process.env.TENANT_ID}/oauth2/v2.0/authorize?client_id=${process.env.CLIENT_ID}&response_type=code&redirect_uri=${process.env.SERVER_URI}/authorize&response_mode=query&scope=offline_access%20user.read&state=${req.params.encodedId}`
-        );
-    } else {
-        res.send('Error: The link you followed appears to be malformed. Try requesting a new verification link.');
+    const session = await startSignIn(req.params.link);
+    if (!session) {
+        res.send(invalidLink);
+        return;
     }
+
+    const url = new URL(`https://login.microsoftonline.com/${TENANT_ID}/oauth2/v2.0/authorize`);
+    url.search = new URLSearchParams({
+        client_id: CLIENT_ID,
+        response_type: 'code',
+        redirect_uri: `${SERVER_URI}/authorize`,
+        response_mode: 'query',
+        scope: 'offline_access user.read',
+        state: session.state,
+    }).toString();
+
+    res.cookie(browserCookie, session.browser, { ...cookieOptions, maxAge: LINK_LIFETIME_MS });
+    res.redirect(url.href);
 });
 
 export default router;

@@ -1,12 +1,13 @@
 {
     "compilerOptions": {
-        "target": "es6",
-        "module": "commonjs",
-        "lib": ["es2020"],
+        "target": "ES2024",
+        "module": "NodeNext",
+        "lib": ["ES2024"],
+        "types": ["node", "jest"],
+        "isolatedModules": true,
         "outDir": "dist",
         "rootDir": "src",
         "strict": true,
-        "noImplicitAny": true,
         "esModuleInterop": true,
         "resolveJsonModule": true,
         "skipLibCheck": true,
@@ -20,5 +21,6 @@
             "#commands/*": ["./src/commands/*"],
             "#src/*": ["./src/*"]
         }
-    }
+    },
+    "include": ["src/**/*.ts"]
 }

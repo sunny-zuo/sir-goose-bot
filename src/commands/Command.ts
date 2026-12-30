@@ -1,4 +1,5 @@
 import {
+    MessageFlags,
     GuildMember,
     Message,
     EmbedBuilder,
@@ -338,11 +339,7 @@ export abstract class Command {
         member: GuildMember | null,
         channel: GuildBasedChannel,
         interaction:
-            | Message
-            | ChatInputCommandInteraction
-            | MessageContextMenuCommandInteraction
-            | UserContextMenuCommandInteraction
-            | null = null,
+            Message | ChatInputCommandInteraction | MessageContextMenuCommandInteraction | UserContextMenuCommandInteraction | null = null,
         ownerOverride = true
     ): Promise<boolean> {
         if (member === null) return false;
@@ -378,7 +375,7 @@ export abstract class Command {
                             )
                             .setColor('Red'),
                     ],
-                    ephemeral: true,
+                    flags: MessageFlags.Ephemeral,
                 });
             }
         }
@@ -389,11 +386,7 @@ export abstract class Command {
     async checkClientPermissions(
         channel: GuildBasedChannel,
         interaction:
-            | Message
-            | ChatInputCommandInteraction
-            | MessageContextMenuCommandInteraction
-            | UserContextMenuCommandInteraction
-            | null = null
+            Message | ChatInputCommandInteraction | MessageContextMenuCommandInteraction | UserContextMenuCommandInteraction | null = null
     ): Promise<boolean> {
         if (channel.guild.members.me === null) return false;
         const missingPermissions = channel.permissionsFor(channel.guild.members.me).missing(this.clientPermissions);
@@ -419,7 +412,7 @@ export abstract class Command {
                             )
                             .setColor('Red'),
                     ],
-                    ephemeral: true,
+                    flags: MessageFlags.Ephemeral,
                 });
             }
         }

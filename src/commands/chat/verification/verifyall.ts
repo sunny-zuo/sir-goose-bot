@@ -1,5 +1,6 @@
 import { VERIFICATION_ADMIN_PERMISSIONS } from '#util/constants';
 import {
+    MessageFlags,
     ActionRowBuilder,
     ButtonBuilder,
     ButtonStyle,
@@ -130,7 +131,7 @@ export async function offerBulkSync(interaction: ChatInputCommandInteraction | M
     // The progress message is public. Only the admin who confirmed the run should see member details.
     await choice
         .followUp({
-            ephemeral: true,
+            flags: MessageFlags.Ephemeral,
             allowedMentions: { parse: [] },
             embeds: [details],
         })

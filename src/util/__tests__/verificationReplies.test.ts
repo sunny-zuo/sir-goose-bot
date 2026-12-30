@@ -138,7 +138,7 @@ describe('a linked student running /verify in DMs', () => {
 
 it.each([true, false])('requests a link when the server member needs a profile (DMs enabled = %s)', async (canSend) => {
     const env = process.env;
-    process.env = { ...env, AES_PASSPHRASE: 'local-test', SERVER_URI: 'https://example.com' };
+    process.env = { ...env, SERVER_URI: 'https://example.com' };
     try {
         const sync = jest.spyOn(roles, 'assignGuildRoles').mockResolvedValue({ success: false, error: 'incomplete-profile' });
         jest.spyOn(Modlog, 'logUserAction').mockResolvedValue(undefined);
@@ -148,10 +148,16 @@ it.each([true, false])('requests a link when the server member needs a profile (
         expect(sync).toHaveBeenCalledWith(interaction.guild, interaction.user.id, { kind: 'verify' });
         expect(UserModel.updateOne).toHaveBeenCalledWith(
             { discordId: 'student' },
-            expect.objectContaining({ $set: { verifyRequestedAt: expect.any(Date), verifyRequestedServerId: 'guild' } }),
+            expect.objectContaining({
+                $set: { verifyRequestedAt: expect.any(Date), verifyRequestedServerId: 'guild', verifyLinkHash: expect.any(String) },
+                $unset: { verifyStateHash: 1 },
+            }),
             { upsert: true }
         );
         expect(send).toHaveBeenCalledTimes(1);
+        const dm = send.mock.calls[0][0];
+        expect(dm.embeds[0].toJSON().description).not.toMatch(/expir|hours?/i);
+        expect(dm.components[0].toJSON().components[0].url).toMatch(/^https:\/\/example\.com\/verify\/[\w-]{43}$/);
         expect(response().title).toBe(canSend ? 'Verification link sent' : 'Unable to send verification link');
     } finally {
         process.env = env;

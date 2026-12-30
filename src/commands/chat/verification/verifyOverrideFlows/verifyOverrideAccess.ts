@@ -1,4 +1,4 @@
-import { ChatInputCommandInteraction, EmbedBuilder, Guild, UserContextMenuCommandInteraction } from 'discord.js';
+import { MessageFlags, ChatInputCommandInteraction, EmbedBuilder, Guild, UserContextMenuCommandInteraction } from 'discord.js';
 import { AdminConfigCache, FLAGS } from '#util/adminConfigCache';
 import { GuildConfigCache } from '#util/guildConfigCache';
 import { verificationSetupHint } from '#util/roleMessages';
@@ -7,7 +7,7 @@ export async function beginOverride(
     interaction: ChatInputCommandInteraction | UserContextMenuCommandInteraction
 ): Promise<Guild | undefined> {
     if (!interaction.inCachedGuild()) return;
-    await interaction.deferReply({ ephemeral: true });
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const { guild } = interaction;
     const config = await GuildConfigCache.fetchConfig(guild.id);
     if (!config.enableVerification) {

@@ -218,10 +218,10 @@ export class BulkRoleModify extends ChatCommand {
                             .setDescription(
                                 `**Starting bulk role modifications...**\n
                         This will impact approximately ${affectedCount} users ${
-                                    filterRoles.length
-                                        ? 'that have all of the following roles: ' + filterRoles.map((r) => `${r}`).join(', ')
-                                        : '(all users in the server)'
-                                }
+                            filterRoles.length
+                                ? 'that have all of the following roles: ' + filterRoles.map((r) => `${r}`).join(', ')
+                                : '(all users in the server)'
+                        }
                         \n${actionSummary}
                         `
                             )

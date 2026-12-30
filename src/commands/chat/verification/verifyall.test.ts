@@ -1,14 +1,18 @@
 import {
+    ButtonInteraction,
+    ComponentType,
+    MessageFlags,
     ChatInputCommandInteraction,
     Collection,
     DiscordjsErrorCodes,
     MessageComponentInteraction,
     ModalSubmitInteraction,
 } from 'discord.js';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { MongoMemoryServer } from 'mongodb-memory-server-core';
 import { connect, connection } from 'mongoose';
 import type Client from '#src/Client';
 import { VerificationView } from '#commands/chat/admin/configViews/verificationView';
+import { VerifyRulesButton } from '#src/interactions/button/verifyRulesButton';
 import { VerifyRulesModalSubmitInteractionHandler } from '#src/interactions/modal/verifyRulesModalSubmitInteractionHandler';
 import { AdminConfigCache } from '#util/adminConfigCache';
 import { GuildConfigCache } from '#util/guildConfigCache';
@@ -27,6 +31,18 @@ const previous = {
     rules: [{ department: 'any', matchType: 'anything', yearMatch: 'all', roles: [oldRole] }],
 };
 const newRules = { v: 2, rules: [{ department: 'any', match: 'anything', yearMatch: 'all', roles: ['Current'] }] };
+
+it('opens a Discord label-based modal that the rules importer can read', async () => {
+    const showModal = jest.fn();
+    const interaction = { inCachedGuild: () => true, member: { permissions: { has: () => true } }, showModal };
+    await new VerifyRulesButton({} as Client).execute(interaction as unknown as ButtonInteraction);
+    expect(showModal.mock.calls[0][0].toJSON()).toMatchObject({
+        custom_id: 'verifyRulesModal',
+        components: [
+            { type: ComponentType.Label, component: { type: ComponentType.TextInput, custom_id: 'ruleStringInput', required: true } },
+        ],
+    });
+});
 
 function request(action: string) {
     const add = jest.fn().mockResolvedValue(undefined);
@@ -99,7 +115,7 @@ describe('verification configuration and bulk confirmations', () => {
                 reply: jest.fn(),
             };
             await onClick(toggle);
-            if (!allowed) expect(toggle.reply).toHaveBeenCalledWith(expect.objectContaining({ ephemeral: true }));
+            if (!allowed) expect(toggle.reply).toHaveBeenCalledWith(expect.objectContaining({ flags: MessageFlags.Ephemeral }));
             for (const refresh of [false, true]) {
                 const config = await GuildConfigCache.fetchConfig(guildId, refresh);
                 expect(config.enableVerification).toBe(!allowed);
@@ -224,7 +240,7 @@ describe('verification configuration and bulk confirmations', () => {
         expect(reports()[1].description).toContain('`/verifyall`');
         expect(reports()[1].description).not.toContain('<@1>');
         const details = choice.followUp.mock.calls[0][0];
-        expect(details.ephemeral).toBe(true);
+        expect(details.flags).toBe(MessageFlags.Ephemeral);
         expect(details.allowedMentions).toEqual({ parse: [] });
         expect(details.embeds[0].toJSON().description).toContain('<@1> — I couldn’t add <@&current>');
         expect(add).toHaveBeenCalledTimes(1);
@@ -248,8 +264,8 @@ describe('verification configuration and bulk confirmations', () => {
             expect(publicResult).toContain(stopped ? 'settings changed' : 'updating 4 members');
             expect(publicResult).not.toMatch(/<@|blocked|other-account|unverified/i);
             expect(choice.followUp).toHaveBeenCalledTimes(1);
-            const { embeds, ephemeral, allowedMentions } = choice.followUp.mock.calls[0][0];
-            expect(ephemeral).toBe(true);
+            const { embeds, flags, allowedMentions } = choice.followUp.mock.calls[0][0];
+            expect(flags).toBe(MessageFlags.Ephemeral);
             expect(allowedMentions).toEqual({ parse: [] });
             const details = embeds[0].toJSON().description;
             expect(details).toContain('<@3> — Some roles changed. I couldn’t remove <@&old>');

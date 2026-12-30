@@ -1,12 +1,12 @@
 import { configuredRoles } from '#src/verification/roles';
 import { EventHandler } from './eventHandler';
 import Client from '#src/Client';
-import { ComponentType, ActionRowBuilder, ButtonBuilder, Role, ButtonStyle, inlineCode } from 'discord.js';
+import { Role, inlineCode } from 'discord.js';
 import { Modlog } from '#util/modlog';
 import GuildConfigModel from '#models/guildConfig.model';
 import ButtonRoleModel from '#models/buttonRole.model';
 import { logger } from '#util/logger';
-import { convertButtonActionRowToBuilder } from '#util/messageComponents';
+import { roleButtonRows, roleButtonId, updateRoleButton } from '#util/messageComponents';
 import { RoleCreateEventHandler } from './roleCreateEventHandler';
 
 export class RoleUpdateEventHandler implements EventHandler {
@@ -84,7 +84,7 @@ export class RoleUpdateEventHandler implements EventHandler {
                 'Updating renamed role in button role prompt'
             );
 
-            prompt.roles.find((r) => r.name === oldRole.name)!.name = newRole.name;
+            prompt.roles.find((r) => r.id === oldRole.id)!.name = newRole.name;
             await prompt.save();
 
             const promptChannel = await guild.channels.fetch(prompt.channelId).catch(() => null);
@@ -93,27 +93,10 @@ export class RoleUpdateEventHandler implements EventHandler {
             const promptMessage = await promptChannel.messages.fetch(prompt.messageId);
             if (!promptMessage) continue;
 
-            const rowIndex = promptMessage.components.findIndex((row) =>
-                row.components.some((component) => component.type === ComponentType.Button && component.customId?.includes(oldRole.id))
-            );
-            if (rowIndex === -1) continue;
-
-            const colIndex = promptMessage.components[rowIndex].components.findIndex(
-                (component) => component.type === ComponentType.Button && component.customId?.includes(oldRole.id)
-            );
-            if (colIndex === -1) continue;
-
-            const newComponents: ActionRowBuilder<ButtonBuilder>[] = promptMessage.components.map(convertButtonActionRowToBuilder);
-            newComponents[rowIndex].components.splice(
-                colIndex,
-                1,
-                new ButtonBuilder()
-                    .setLabel(newRole.name)
-                    .setStyle(ButtonStyle.Primary)
-                    .setCustomId(`buttonRole|{"roleId":"${newRole.id}","_id":"${prompt._id}"}`)
-            );
-
-            await promptMessage.edit({ components: newComponents });
+            const rows = roleButtonRows(promptMessage.components);
+            if (rows && updateRoleButton(rows, roleButtonId(oldRole.id, prompt.id), newRole.name)) {
+                await promptMessage.edit({ components: rows });
+            }
         }
     }
 }

@@ -30,7 +30,7 @@ export class AdminConfigCache {
         await this.ensureCacheLoaded();
 
         const entry = this._cache.get(key);
-        return entry ? entry.value : def ?? null;
+        return entry ? entry.value : (def ?? null);
     }
 
     /**
@@ -138,7 +138,7 @@ export class AdminConfigCache {
                 configsMap.set(key, entry);
             });
 
-            await AdminConfigModel.findOneAndUpdate({}, { configs: configsMap }, { upsert: true, new: true });
+            await AdminConfigModel.findOneAndUpdate({}, { configs: configsMap }, { upsert: true, returnDocument: 'after' });
         } catch (error) {
             logger.error(error, 'Failed to update admin configs in database');
             throw error;

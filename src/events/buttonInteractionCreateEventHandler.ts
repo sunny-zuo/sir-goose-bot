@@ -1,4 +1,4 @@
-import { Collection, Interaction, EmbedBuilder } from 'discord.js';
+import { MessageFlags, Collection, Interaction, EmbedBuilder } from 'discord.js';
 import { EventHandler } from './eventHandler';
 import ButtonInteractionHandlers from '../interactions/button';
 import { ButtonInteractionHandler } from '../interactions/button/buttonInteractionHandler';
@@ -51,7 +51,7 @@ export class ButtonInteractionCreateEventHandler implements EventHandler {
                     )
                     .setTimestamp();
 
-                await interaction.reply({ embeds: [embed], ephemeral: true });
+                await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
 
                 logger.info(
                     {

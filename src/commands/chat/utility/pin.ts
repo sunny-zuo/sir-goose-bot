@@ -1,6 +1,7 @@
 import { ChatCommand } from '../ChatCommand';
 import Client from '#src/Client';
 import {
+    MessageFlags,
     ApplicationCommandOption,
     ChatInputCommandInteraction,
     Message,
@@ -88,7 +89,7 @@ export class Pin extends ChatCommand {
 
         try {
             pinMessage = await channel.messages.fetch(pinMessageId);
-        } catch (e) {
+        } catch {
             await this.sendErrorEmbed(
                 interaction,
                 'Pin Error',
@@ -109,7 +110,7 @@ export class Pin extends ChatCommand {
             if (!this.isMessage(interaction)) {
                 await interaction.reply({
                     embeds: [new EmbedBuilder().setTitle('Message Successfully Pinned').setColor('Green')],
-                    ephemeral: true,
+                    flags: MessageFlags.Ephemeral,
                 });
 
                 await Modlog.logUserAction(

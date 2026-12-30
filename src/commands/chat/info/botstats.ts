@@ -3,9 +3,7 @@ import Client from '#src/Client';
 import { ChatInputCommandInteraction, EmbedBuilder, hyperlink, codeBlock } from 'discord.js';
 import { Duration } from 'luxon';
 import { cpus } from 'os';
-
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const { version } = require('../../../../package.json');
+import { version } from '../../../../package.json';
 
 export class BotStats extends ChatCommand {
     latestCommit: string;
@@ -56,7 +54,7 @@ export class BotStats extends ChatCommand {
             {
                 name: 'Users',
                 value: this.formatValue(
-                    this.client.guilds.cache.reduce((total, guild) => (total += guild.memberCount), 0).toString(),
+                    this.client.guilds.cache.reduce((total, guild) => total + guild.memberCount, 0).toString(),
                     fieldMaxLength
                 ),
                 inline: true,

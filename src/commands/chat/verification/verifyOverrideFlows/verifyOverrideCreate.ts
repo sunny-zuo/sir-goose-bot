@@ -1,5 +1,6 @@
 import { VERIFICATION_ADMIN_PERMISSIONS } from '#util/constants';
 import {
+    MessageFlags,
     ChatInputCommandInteraction,
     DiscordjsErrorCodes,
     ActionRowBuilder,
@@ -86,7 +87,7 @@ export async function handleCreateOverride(
             if (issues.length) {
                 await choice.followUp({
                     embeds: [new EmbedBuilder().setColor('Red').setDescription(issues.join('\n'))],
-                    ephemeral: true,
+                    flags: MessageFlags.Ephemeral,
                 });
                 continue;
             }

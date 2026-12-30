@@ -1,4 +1,4 @@
-import { ButtonInteraction } from 'discord.js';
+import { MessageFlags, ButtonInteraction } from 'discord.js';
 import { ButtonInteractionHandler } from './buttonInteractionHandler';
 import { sendVerificationReplies } from '#util/verification';
 import { Cooldown } from '#util/cooldown';
@@ -16,7 +16,7 @@ export class RequestVerificationLink implements ButtonInteractionHandler {
     }
 
     async execute(interaction: ButtonInteraction): Promise<void> {
-        await interaction.deferReply({ ephemeral: true });
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         await sendVerificationReplies(this.client, interaction);
     }
 }

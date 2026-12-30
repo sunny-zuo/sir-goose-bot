@@ -17,27 +17,42 @@ export class WebApp {
     client: Client;
 
     constructor(client: Client) {
-        this.app = express();
+        const app = express();
+        this.app = app;
         this.client = client;
-    }
 
-    init(): void {
-        const app = this.app;
+        // Paths, query strings and headers can all carry verification credentials.
+        app.use(
+            pinoHttp({
+                logger,
+                serializers: {
+                    req: (req) => ({ method: req.method }),
+                    res: (res) => ({ statusCode: res.statusCode }),
+                },
+            })
+        );
 
-        app.use(pinoHttp({ logger }));
-
-        app.use((req, _res, next) => {
+        app.use((req, res, next) => {
             req.client = this.client;
+            res.set('Referrer-Policy', 'no-referrer');
             next();
         });
 
         app.use(express.static(path.join(process.cwd(), 'src', 'web', 'public')));
 
+        app.use((_req, res, next) => {
+            res.set('Cache-Control', 'no-store');
+            next();
+        });
         app.use('/', indexRouter);
         app.use('/verify', verifyRouter);
+    }
 
-        app.listen(process.env.PORT, () => {
-            logger.info(`Web app is listening on port ${process.env.PORT}`);
+    init(): void {
+        const port = process.env.PORT ?? 5000;
+        this.app.listen(port, (error) => {
+            if (error) return logger.error(error, 'Could not start the verification server');
+            logger.info(`Web app is listening on port ${port}`);
         });
     }
 }

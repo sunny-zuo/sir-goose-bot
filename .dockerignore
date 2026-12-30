@@ -1,0 +1,10 @@
+*
+!package.json
+!package-lock.json
+!.npmrc
+!tsconfig*.json
+!src/
+src/data/verification/*
+!src/data/verification/convertFromText.ts
+src/**/*.test.ts
+src/**/__tests__/

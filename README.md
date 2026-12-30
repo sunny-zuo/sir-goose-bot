@@ -26,15 +26,35 @@ Sir Goose uses the first matching rule. A sync can remove a role someone assigne
 
 You can add Sir Goose to your server using [this link](https://discord.com/api/oauth2/authorize?client_id=740653704683716699&permissions=8&scope=bot%20applications.commands)!
 
-Alternatively, you can also host the bot yourself. Clone this repo and install dependencies:
+To self-host, install [Node.js 26 LTS](https://nodejs.org/en/download) with its bundled npm. Development, CI and the production image use the version in `.nvmrc`. If you have nvm, run `nvm install` and `nvm use` in the checkout.
 
-```
+```sh
 git clone https://github.com/sunny-zuo/sir-goose-bot.git
 cd sir-goose-bot
-npm install
+npm ci
 ```
 
-The project currently targets Node.js 22 LTS. After, create a copy of `.env.example`, rename it to `.env` and set your environment variables.
+Copy `.env.example` to `.env` and fill in the settings. Use a public HTTPS origin for `SERVER_URI` with no trailing slash. Register `<SERVER_URI>/authorize` as the Microsoft redirect URI. Run `npm start` to build and launch with the local environment file. The container takes its settings from Compose.
+
+### Development checks
+
+```sh
+npm run typecheck
+npm run lint
+npm test -- --runInBand
+npm run build
+```
+
+The tests use temporary MongoDB instances and simulated Discord and Microsoft requests. The first run downloads a MongoDB binary. Set `MONGOMS_SYSTEM_BINARY` and `MONGOMS_VERSION` to use a local binary. Use `npm test` so Jest can load the MongoDB driver's dynamic imports. The production build excludes tests.
+
+Use `npm ci` for the locked dependency set. The project disables install scripts, pins direct dependencies and sets a [five-day minimum release age](https://docs.npmjs.com/cli/v11/using-npm/config/#min-release-age) for resolving updates. Check the lockfile diff, package ownership and release dates before upgrading. Run `npm audit` and `npm audit signatures`. The `glob` and `minimatch` overrides keep the development tools on patched versions. Revisit them when their parents accept the fixes directly.
+
+### Upgrading the verification bot
+
+- Use a supported MongoDB deployment. The [MongoDB driver requires server version 4.4 or later](https://www.mongodb.com/docs/drivers/node/current/reference/upgrade/).
+- Deploy the bot and web routes together. Buttons issued before this upgrade stop working. Members can use `/verify` or `/reverify` to request a new link. Existing profiles, imported roster hashes and assigned roles carry over.
+- Each link works for six hours from issue, until replaced, or until a successful sign-in, whichever comes first. Finish Microsoft sign-in in the same browser with cookies enabled. Keep verification URLs, OAuth queries and cookies out of reverse proxy logs.
+- The app no longer reads `AES_PASSPHRASE`. Keep the previous setting available if you need to roll back the release.
 
 ## Production Deployment on Oracle Cloud
 

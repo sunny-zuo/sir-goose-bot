@@ -11,6 +11,8 @@ export interface User {
     o365CreatedDate?: Date;
     refreshToken?: string;
     verifyRequestedAt?: Date;
+    verifyLinkHash?: string;
+    verifyStateHash?: string;
     verifyRequestedServerId?: Snowflake;
     verifiedAt?: Date;
     verifiedClickedAt?: Date;
@@ -27,6 +29,8 @@ const schema = new Schema<User>(
         o365CreatedDate: Date,
         refreshToken: String,
         verifyRequestedAt: Date,
+        verifyLinkHash: { type: String, select: false, index: true, sparse: true },
+        verifyStateHash: { type: String, select: false, index: true, sparse: true },
         verifyRequestedServerId: String,
         verifiedAt: Date,
         verifiedClickedAt: Date,

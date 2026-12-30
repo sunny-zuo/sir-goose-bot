@@ -1,4 +1,4 @@
-import { Collection, EmbedBuilder, inlineCode, Interaction } from 'discord.js';
+import { MessageFlags, Collection, EmbedBuilder, inlineCode, Interaction } from 'discord.js';
 import { EventHandler } from './eventHandler';
 import Client from '#src/Client';
 import { logger } from '#util/logger';
@@ -44,7 +44,7 @@ export class ModalSubmitInteractionCreateEventHandler implements EventHandler {
                     if (missingPerms == undefined) {
                         await interaction.reply({
                             embeds: [new EmbedBuilder().setColor('Red').setDescription(`This modal can only be used in guilds.`)],
-                            ephemeral: true,
+                            flags: MessageFlags.Ephemeral,
                         });
                         logger.warn(
                             {
@@ -66,7 +66,7 @@ export class ModalSubmitInteractionCreateEventHandler implements EventHandler {
                                             .join(', ')}`
                                     ),
                             ],
-                            ephemeral: true,
+                            flags: MessageFlags.Ephemeral,
                         });
                         return;
                     }

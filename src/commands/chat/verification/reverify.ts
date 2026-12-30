@@ -1,4 +1,4 @@
-import { ChatInputCommandInteraction, EmbedBuilder } from 'discord.js';
+import { MessageFlags, ChatInputCommandInteraction, EmbedBuilder } from 'discord.js';
 import Client from '#src/Client';
 import { ChatCommand } from '../ChatCommand';
 import { GuildConfigCache } from '#util/guildConfigCache';
@@ -17,7 +17,7 @@ export class ReVerify extends ChatCommand {
     }
 
     async execute(interaction: ChatInputCommandInteraction): Promise<void> {
-        await interaction.deferReply({ ephemeral: true });
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
         const config = await GuildConfigCache.fetchConfig(interaction.guild?.id);
         if (interaction.guild && config.enableVerification === false) {

@@ -2,13 +2,13 @@ import { EventHandler } from './eventHandler';
 import Client from '#src/Client';
 import { AdminConfigCache } from '#util/adminConfigCache';
 import { logger } from '#util/logger';
-import { Gauge, register } from 'prom-client';
+import { Gauge, register } from '@prometheus-io/client';
 import express from 'express';
-import { ActivityType } from 'discord.js';
+import { ActivityType, Events } from 'discord.js';
 import { GuildConfigCache } from '#util/guildConfigCache';
 
 export class ReadyEventHandler implements EventHandler {
-    readonly eventName = 'ready';
+    readonly eventName = Events.ClientReady;
     readonly client: Client;
 
     constructor(client: Client) {
@@ -54,7 +54,8 @@ export class ReadyEventHandler implements EventHandler {
             res.set('Content-Type', register.contentType);
             res.end(await register.metrics());
         });
-        prom_app.listen(8080, () => {
+        prom_app.listen(8080, (error) => {
+            if (error) return logger.error(error, 'Could not start the metrics server');
             logger.info({ event: { name: this.eventName } }, 'Prometheus metrics server listening on port 8080');
         });
 

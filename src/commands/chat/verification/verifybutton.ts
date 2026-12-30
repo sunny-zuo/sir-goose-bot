@@ -1,4 +1,5 @@
 import {
+    MessageFlags,
     PermissionsBitField,
     ActionRowBuilder,
     ButtonBuilder,
@@ -41,7 +42,7 @@ export class VerifyButton extends ChatCommand {
         interaction: ChatInputCommandInteraction,
         args?: Omit<CommandInteractionOptionResolver, 'getMessage' | 'getFocused'>
     ): Promise<void> {
-        await interaction.deferReply({ ephemeral: true });
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
         const components = new ActionRowBuilder<ButtonBuilder>().addComponents(
             new ButtonBuilder().setCustomId('requestVerificationLink').setLabel('Request Verification Link').setStyle(ButtonStyle.Primary)

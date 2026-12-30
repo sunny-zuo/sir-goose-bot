@@ -1,12 +1,9 @@
-import { AES } from 'crypto-js';
+import { issueVerificationLink } from '#services/verificationLinks';
 import {
     ButtonInteraction,
-    InteractionReplyOptions,
     ActionRowBuilder,
     ButtonBuilder,
     EmbedBuilder,
-    MessageReplyOptions,
-    User,
     ButtonStyle,
     inlineCode,
     ChatInputCommandInteraction,
@@ -19,14 +16,9 @@ import { describeProblem, memberSyncSummary, roleMentions } from './roleMessages
 import { Modlog } from './modlog';
 import { logger } from '#util/logger';
 
-export function getVerificationResponse(user: User, isReverify = false): InteractionReplyOptions & MessageReplyOptions {
-    if (!process.env.AES_PASSPHRASE || !process.env.SERVER_URI) {
-        throw new Error('Verification URL settings are unset');
-    }
-
-    const encodedUserId = AES.encrypt(`${user.id}-sebot`, process.env.AES_PASSPHRASE).toString().replace(/\//g, '_').replace(/\+/g, '-');
+function verificationResponse(url: string, isReverify: boolean) {
     const button = new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder().setLabel('Verify').setStyle(ButtonStyle.Link).setURL(`${process.env.SERVER_URI}/verify/${encodedUserId}`),
+        new ButtonBuilder().setLabel('Verify').setStyle(ButtonStyle.Link).setURL(url),
         new ButtonBuilder().setCustomId('verificationLearnMore').setLabel('Learn More').setStyle(ButtonStyle.Secondary)
     );
 
@@ -34,10 +26,12 @@ export function getVerificationResponse(user: User, isReverify = false): Interac
         .setTitle('Verification Link')
         .setColor('Blue')
         .setDescription(
-            `Click the button below and login with your UWaterloo account to ${isReverify ? 'reverify' : 'verify'}.
-                        
-                Authorization allows us to read your profile information to confirm that you are/were a UW student, and you can revoke this permission at any time.
-                If you run into issues, message the server admins or [join the support server](https://discord.gg/KHByMmrrw2) for help!`
+            [
+                `Sign in with your UWaterloo account to ${isReverify ? 'reverify' : 'verify'}.`,
+                'Keep this link private.',
+                'Sir Goose reads your profile to confirm you are or were a Waterloo student. You can revoke access at any time.',
+                'Need help? Message the server admins or [join the support server](https://discord.gg/KHByMmrrw2).',
+            ].join('\n\n')
         );
 
     return { embeds: [embed], components: [button] };
@@ -91,15 +85,8 @@ export async function sendVerificationReplies(client: Client, interaction: ChatI
 
 export async function sendVerificationLink(interaction: ChatInputCommandInteraction | ButtonInteraction, isReverify = false) {
     const discordUser = interaction.user;
-    const verifyReply = getVerificationResponse(discordUser, isReverify);
-    await UserModel.updateOne(
-        { discordId: discordUser.id },
-        {
-            $set: { verifyRequestedAt: new Date(), verifyRequestedServerId: interaction.guild?.id ?? '-1' },
-            $setOnInsert: { verified: false },
-        },
-        { upsert: true }
-    );
+    const url = await issueVerificationLink(discordUser.id, interaction.guild?.id);
+    const verifyReply = verificationResponse(url, isReverify);
 
     if (!interaction.guild) {
         await interaction.editReply(verifyReply);

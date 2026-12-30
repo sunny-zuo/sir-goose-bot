@@ -1,4 +1,5 @@
 import {
+    MessageFlags,
     ChatInputCommandInteraction,
     ActionRowBuilder,
     ButtonBuilder,
@@ -104,7 +105,7 @@ export async function handleViewOverride(
         const message = await interaction.editReply({ embeds: [embed], components: [buttonRow] });
 
         const choice = await waitForButton(message, interaction.user.id, 10);
-        if (choice) await choice.deferReply({ ephemeral: true });
+        if (choice) await choice.deferReply({ flags: MessageFlags.Ephemeral });
         await interaction.editReply({ components: [] }).catch(catchUnknownMessage);
         if (choice) await renderDeleteConfirmationScreen(choice, targetUser, guild, override);
     } catch (error) {

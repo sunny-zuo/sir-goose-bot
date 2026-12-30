@@ -1,4 +1,4 @@
-import { EmbedBuilder, Interaction, PermissionsBitField } from 'discord.js';
+import { MessageFlags, EmbedBuilder, Interaction, PermissionsBitField } from 'discord.js';
 import { EventHandler } from './eventHandler';
 import Client from '#src/Client';
 import { logger } from '#util/logger';
@@ -32,15 +32,15 @@ export class ChatInputCommandInteractionCreateEventHandler implements EventHandl
         const args = interaction.options;
 
         if (!command || !command.enabled) {
-            await interaction.reply({ embeds: [this.unknownErrorEmbed], ephemeral: true });
+            await interaction.reply({ embeds: [this.unknownErrorEmbed], flags: MessageFlags.Ephemeral });
             return logger.warn(logInfo, 'Received interaction for unknown or disabled command');
         }
         if (!command.isSlashCommand) {
-            await interaction.reply({ embeds: [this.unknownErrorEmbed], ephemeral: true });
+            await interaction.reply({ embeds: [this.unknownErrorEmbed], flags: MessageFlags.Ephemeral });
             return logger.warn(logInfo, 'Received interaction for non-slash command');
         }
         if (interaction.guild && interaction.guild.available === false) {
-            await interaction.reply({ embeds: [this.unknownErrorEmbed], ephemeral: true });
+            await interaction.reply({ embeds: [this.unknownErrorEmbed], flags: MessageFlags.Ephemeral });
             return logger.warn(logInfo, 'Received interaction for command in unavailable guild');
         }
         if (command.isRateLimited(interaction.user.id)) {
@@ -61,7 +61,7 @@ export class ChatInputCommandInteractionCreateEventHandler implements EventHandl
                         )
                         .setColor('Yellow'),
                 ],
-                ephemeral: true,
+                flags: MessageFlags.Ephemeral,
             });
             return;
         }

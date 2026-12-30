@@ -1,10 +1,9 @@
-import 'dotenv/config';
 import mongoose from 'mongoose';
 import { GatewayIntentBits, Partials } from 'discord.js';
 import Client from './Client';
 import { loadCustomImports } from './services/customImports';
 import { logger } from '#util/logger';
-import { register, collectDefaultMetrics } from 'prom-client';
+import { register, collectDefaultMetrics } from '@prometheus-io/client';
 
 mongoose.set('strictQuery', false);
 
@@ -25,23 +24,17 @@ async function init(): Promise<void> {
     register.setDefaultLabels({ app: 'sir-goose-bot' });
     collectDefaultMetrics({ register, prefix: 'sir_goose_bot_' });
 
-    await mongoose
-        .connect(`${process.env.MONGO_URI}`)
-        .then(() => {
-            logger.info('Successfully connected to MongoDB database');
-        })
-        .catch((e) => {
-            logger.error(e, e.message);
-        });
+    if (!process.env.MONGO_URI) throw new Error('MONGO_URI is required');
+    await mongoose.connect(process.env.MONGO_URI);
+    logger.info('Successfully connected to MongoDB database');
 
     loadCustomImports();
 
     await client.login(process.env.DISCORD_TOKEN);
 }
 
+let isShuttingDown = false;
 async function shutdown(signal: NodeJS.Signals): Promise<void> {
-    let isShuttingDown = false;
-
     if (isShuttingDown) return;
     isShuttingDown = true;
 

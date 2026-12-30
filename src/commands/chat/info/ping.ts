@@ -13,18 +13,14 @@ export class Ping extends ChatCommand {
     }
 
     async execute(interaction: Message | ChatInputCommandInteraction): Promise<void> {
-        const message = await interaction.reply({
-            embeds: [new EmbedBuilder().setDescription('Pinging...').setColor('Blue')],
-            fetchReply: true,
-        });
+        const payload = { embeds: [new EmbedBuilder().setDescription('Pinging...').setColor('Blue')] };
+        const message = this.isMessage(interaction)
+            ? await interaction.reply(payload)
+            : ((await interaction.reply({ ...payload, withResponse: true })).resource?.message ?? (await interaction.fetchReply()));
         const ping = message.createdTimestamp - interaction.createdTimestamp;
-        const heartbeat = this.client.ws.ping;
-
         const embed = new EmbedBuilder()
             .setDescription(
-                `Pong! Sir Goose's roundtrip latency is ${`${inlineCode(`${ping.toString()}ms`)}`}. The websocket heartbeat is ${inlineCode(
-                    `${heartbeat.toString()}ms`
-                )}.`
+                `Pong! Sir Goose's roundtrip latency is ${inlineCode(`${ping}ms`)}. The websocket heartbeat is ${inlineCode(`${this.client.ws.ping}ms`)}.`
             )
             .setColor('Blue');
 

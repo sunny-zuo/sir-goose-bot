@@ -1,5 +1,5 @@
 import type { ChatInputCommandInteraction, CommandInteractionOptionResolver, Guild, User } from 'discord.js';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { MongoMemoryServer } from 'mongodb-memory-server-core';
 import { connect, connection } from 'mongoose';
 import { GlobalOverride } from '#commands/chat/owner/globaloverride';
 import { handleDeleteOverride } from '#commands/chat/verification/verifyOverrideFlows/verifyOverrideDelete';

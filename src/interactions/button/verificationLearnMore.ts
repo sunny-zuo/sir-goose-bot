@@ -1,4 +1,4 @@
-import { ButtonInteraction, EmbedBuilder } from 'discord.js';
+import { MessageFlags, ButtonInteraction, EmbedBuilder } from 'discord.js';
 import { ButtonInteractionHandler } from './buttonInteractionHandler';
 import { Cooldown } from '#util/cooldown';
 import { PRIVACY_POLICY_URL } from '#util/constants';
@@ -46,6 +46,6 @@ export class VerificationLearnMore implements ButtonInteractionHandler {
             },
         ]);
 
-        await interaction.reply({ embeds: [embed], ephemeral: true });
+        await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
     }
 }

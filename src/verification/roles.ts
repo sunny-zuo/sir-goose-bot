@@ -7,8 +7,8 @@ const yearMatches = ['all', 'equal', 'upper', 'lower'] as const;
 
 type Rule = {
     readonly department: string;
-    readonly matchType: typeof departmentMatches[number];
-    readonly yearMatch: typeof yearMatches[number];
+    readonly matchType: (typeof departmentMatches)[number];
+    readonly yearMatch: (typeof yearMatches)[number];
     readonly year: number;
     readonly roleIds: readonly string[];
 };

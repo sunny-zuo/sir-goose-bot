@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { SHA256 } from 'crypto-js';
+import { hash } from 'node:crypto';
 import { logger } from '#util/logger';
 
 type CustomFile = { type: 'hash' | 'uwid'; department?: string | null; entranceYear?: number | null; ids: string[] };
@@ -8,20 +8,7 @@ type CustomValues = { departments: string[]; entranceYear?: number };
 let imports = new Map<string, CustomValues>();
 
 export function lookupCustomImport(uwid: string): Readonly<CustomValues> | undefined {
-    return imports.get(SHA256(uwid).toString());
-}
-
-// Parser excerpts can contain student IDs. Report only the location.
-function describeJsonError(source: string, message: string): string {
-    const location = /\(line (\d+) column (\d+)\)$/.exec(message);
-    if (location) return `Invalid JSON at line ${location[1]}, column ${location[2]}.`;
-
-    // Older V8 versions give a zero-based offset, or just indicate EOF.
-    const position = / in JSON at position (\d+)$/.exec(message);
-    if (!position && message !== 'Unexpected end of JSON input') return 'Invalid JSON. Check for missing quotes or trailing commas.';
-    const before = position ? source.slice(0, Number(position[1])) : source;
-    const lines = before.split(/\r\n?|\n/);
-    return `Invalid JSON at line ${lines.length}, column ${lines[lines.length - 1].length + 1}.`;
+    return imports.get(hash('sha256', uwid));
 }
 
 function readImport(directory: string, file: string): CustomFile {
@@ -31,7 +18,10 @@ function readImport(directory: string, file: string): CustomFile {
     try {
         data = JSON.parse(source);
     } catch (error) {
-        throw invalid(describeJsonError(source, error.message));
+        // Never log parser excerpts. They can contain student identifiers.
+        const location = /\(line (\d+) column (\d+)\)$/.exec(error.message);
+        if (location) throw invalid(`Invalid JSON at line ${location[1]}, column ${location[2]}.`);
+        throw invalid('Invalid JSON. Check for missing quotes or trailing commas.');
     }
 
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw invalid('Expected a JSON object.');
@@ -63,7 +53,7 @@ export function loadCustomImports(): void {
     for (const file of files) {
         const data = readImport(directory, file);
         for (const id of data.ids) {
-            const key = data.type === 'hash' ? id.trim().toLowerCase() : SHA256(id.trim()).toString();
+            const key = data.type === 'hash' ? id.trim().toLowerCase() : hash('sha256', id.trim());
             const values: CustomValues = next.get(key) ?? { departments: [] };
             if (data.department) values.departments.push(data.department.trim());
             if (data.entranceYear != null) {
