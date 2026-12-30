@@ -1,0 +1,442 @@
+import {
+    ChatInputCommandInteraction,
+    Collection,
+    DiscordjsErrorCodes,
+    MessageComponentInteraction,
+    ModalSubmitInteraction,
+} from 'discord.js';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+import { connect, connection } from 'mongoose';
+import type Client from '#src/Client';
+import { VerificationView } from '#commands/chat/admin/configViews/verificationView';
+import { VerifyRulesModalSubmitInteractionHandler } from '#src/interactions/modal/verifyRulesModalSubmitInteractionHandler';
+import { AdminConfigCache } from '#util/adminConfigCache';
+import { GuildConfigCache } from '#util/guildConfigCache';
+import GuildConfigModel from '#models/guildConfig.model';
+import UserModel from '#models/user.model';
+import * as assignments from '#services/roleAssignmentService';
+import { offerBulkSync } from './verifyall';
+
+jest.mock('#util/logger', () => ({ logger: { warn: jest.fn(), error: jest.fn(), info: jest.fn() } }));
+
+const guildId = 'test';
+const oldRole = { id: 'old', name: 'Old' };
+const currentRole = { id: 'current', name: 'Current' };
+const previous = {
+    baseYear: 2023,
+    rules: [{ department: 'any', matchType: 'anything', yearMatch: 'all', roles: [oldRole] }],
+};
+const newRules = { v: 2, rules: [{ department: 'any', match: 'anything', yearMatch: 'all', roles: ['Current'] }] };
+
+function request(action: string) {
+    const add = jest.fn().mockResolvedValue(undefined);
+    const remove = jest.fn().mockResolvedValue(undefined);
+    const member = { id: '1', user: { bot: false }, roles: { add, remove, cache: new Map([['old', oldRole]]) } };
+    const members = new Map([[member.id, member]]);
+    const roles = new Collection([oldRole, currentRole].map((role) => [role.id, { ...role, editable: true }]));
+    const guild = {
+        id: guildId,
+        members: { fetch: jest.fn((request?: { user: string }) => Promise.resolve(request ? members.get(request.user) : members)) },
+        roles: { cache: roles, fetch: jest.fn().mockResolvedValue(roles) },
+    };
+    Object.assign(member, { guild });
+    const progress = { edit: jest.fn().mockResolvedValue(undefined) };
+    const choice = {
+        customId: action,
+        user: { id: 'admin' },
+        memberPermissions: { has: jest.fn().mockReturnValue(true) },
+        deferUpdate: jest.fn().mockResolvedValue(undefined),
+        update: jest.fn().mockResolvedValue(undefined),
+        editReply: jest.fn().mockResolvedValue(progress),
+        followUp: jest.fn().mockResolvedValue(undefined),
+    };
+    const prompt = { awaitMessageComponent: jest.fn().mockResolvedValue(choice) };
+    const interaction = {
+        guild,
+        user: choice.user,
+        inCachedGuild: () => true,
+        deferReply: jest.fn().mockResolvedValue(undefined),
+        editReply: jest.fn().mockResolvedValue(prompt),
+        fields: { getTextInputValue: jest.fn().mockReturnValue(JSON.stringify(newRules)) },
+    };
+    const reports = () => progress.edit.mock.calls.map(([edit]) => edit.embeds[0].toJSON());
+    return { interaction, choice, progress, reports, add, remove, prompt, member, members };
+}
+
+describe('verification configuration and bulk confirmations', () => {
+    let mongo: MongoMemoryServer;
+    beforeAll(async () => {
+        mongo = await MongoMemoryServer.create();
+        await connect(mongo.getUri());
+        await UserModel.create({ discordId: '1', verified: true, department: 'SE', uwid: 'abc', o365CreatedDate: new Date('2023-06-01') });
+    }, 60000);
+    afterAll(async () => {
+        await connection.close();
+        await mongo.stop();
+    });
+    beforeEach(async () => {
+        jest.spyOn(AdminConfigCache, 'getConfig').mockResolvedValue('false');
+        await GuildConfigModel.deleteMany({});
+        await GuildConfigModel.create({ guildId, enableVerification: true, verificationRules: previous });
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    it.each([true, false])(
+        'rechecks toggle permissions and retains rules saved after /config was opened (allowed = %s)',
+        async (allowed) => {
+            const collector = { on: jest.fn(), stop: jest.fn() };
+            const message = { createMessageComponentCollector: () => collector };
+            const screen = { guildId, update: jest.fn(), message } as unknown as MessageComponentInteraction;
+            await VerificationView.render(screen, () => true);
+            const onClick = collector.on.mock.calls[0][1];
+            const changed = await GuildConfigModel.findOne({ guildId });
+            changed!.verificationRules!.rules[0].roles = [currentRole];
+            await changed!.save();
+            const toggle = {
+                ...screen,
+                memberPermissions: { has: () => allowed },
+                customId: 'configVerificationDisable',
+                reply: jest.fn(),
+            };
+            await onClick(toggle);
+            if (!allowed) expect(toggle.reply).toHaveBeenCalledWith(expect.objectContaining({ ephemeral: true }));
+            for (const refresh of [false, true]) {
+                const config = await GuildConfigCache.fetchConfig(guildId, refresh);
+                expect(config.enableVerification).toBe(!allowed);
+                expect(config.verificationRules?.rules[0].roles[0].id).toBe('current');
+            }
+        }
+    );
+
+    it.each(['skip', 'sync', 'cleanup'])('handles an imported ruleset with explicit choice %s', async (action) => {
+        const { interaction, add, remove, reports } = request(action);
+        const handler = new VerifyRulesModalSubmitInteractionHandler({} as Client);
+        await handler.execute(interaction as unknown as ModalSubmitInteraction);
+        const config = await GuildConfigCache.fetchConfig(guildId);
+        expect(config.verificationRules?.rules[0].roles[0].id).toBe('current');
+        const offered = interaction.editReply.mock.calls[0][0].embeds[0].data.description;
+        expect(offered).toContain('<@&old>');
+        expect(offered).toContain('manually');
+        expect(add).toHaveBeenCalledTimes(action === 'skip' ? 0 : 1);
+        expect(remove).toHaveBeenCalledTimes(action === 'cleanup' ? 1 : 0);
+        if (action === 'cleanup') expect(remove).toHaveBeenCalledWith('old', expect.any(String));
+        if (action !== 'skip') expect(reports()[1].description).toContain('Updated 1 member.');
+    });
+
+    it('limits the prompt to the initiating admin and clears the buttons when time expires', async () => {
+        const { interaction, prompt } = request('sync');
+        prompt.awaitMessageComponent.mockRejectedValueOnce({ code: DiscordjsErrorCodes.InteractionCollectorError });
+        await offerBulkSync(interaction as unknown as ChatInputCommandInteraction);
+        const { filter } = prompt.awaitMessageComponent.mock.calls[0][0];
+        expect(filter({ user: { id: 'other' } })).toBe(false);
+        expect(filter({ user: interaction.user })).toBe(true);
+        expect(interaction.guild.members.fetch).not.toHaveBeenCalled();
+        expect(interaction.editReply).toHaveBeenLastCalledWith(expect.objectContaining({ components: [] }));
+    });
+
+    it.each([true, false])('discloses roles released while repairing invalid rules (enabled = %s)', async (enableVerification) => {
+        const brokenRule = { ...previous.rules[0], yearMatch: 'equal', year: undefined, roles: [oldRole, currentRole] };
+        await GuildConfigModel.updateOne(
+            { guildId },
+            { $set: { enableVerification, 'verificationRules.baseYear': -1, 'verificationRules.rules': [...previous.rules, brokenRule] } }
+        );
+        const { interaction, prompt, add, remove } = request('cleanup');
+        const handler = new VerifyRulesModalSubmitInteractionHandler({} as Client);
+        await handler.execute(interaction as unknown as ModalSubmitInteraction);
+
+        const description = interaction.editReply.mock.calls[0][0].embeds[0].toJSON().description;
+        expect(description.match(/<@&old>/g)).toHaveLength(1);
+        if (enableVerification) {
+            expect(description).toContain('**Removed from the rules**  <@&old>\n');
+            expect(remove).toHaveBeenCalledTimes(1);
+            expect(remove).toHaveBeenCalledWith('old', expect.any(String));
+            expect(add).toHaveBeenCalledWith('current', expect.any(String));
+        } else {
+            expect(prompt.awaitMessageComponent).not.toHaveBeenCalled();
+            expect(description).not.toContain('<@&current>');
+            expect(remove).not.toHaveBeenCalled();
+            expect(add).not.toHaveBeenCalled();
+        }
+    });
+
+    it('warns about released roles even when a missing unverified role blocks sync', async () => {
+        await GuildConfigModel.updateOne(
+            { guildId },
+            { $set: { 'verificationRules.unverified.roles': [{ id: 'gone', name: 'Waiting' }] } }
+        );
+        const { interaction, prompt } = request('cleanup');
+        const handler = new VerifyRulesModalSubmitInteractionHandler({} as Client);
+        await handler.execute(interaction as unknown as ModalSubmitInteraction);
+
+        const reply = interaction.editReply.mock.calls[0][0];
+        expect(reply.embeds[0].toJSON().description).toContain('Waiting');
+        expect(reply.embeds[0].toJSON().description).toContain('**Removed from the rules**  <@&old>\nMembers keep these roles.');
+        expect(reply.components).toBeUndefined();
+        expect(prompt.awaitMessageComponent).not.toHaveBeenCalled();
+        expect(interaction.guild.members.fetch).not.toHaveBeenCalled();
+    });
+
+    it('leaves cached and saved rules intact on an invalid import', async () => {
+        const { interaction, prompt } = request('sync');
+        interaction.fields.getTextInputValue.mockReturnValue(JSON.stringify({ ...newRules, unverified: { roles: ['Old'] } }));
+        const handler = new VerifyRulesModalSubmitInteractionHandler({} as Client);
+        await handler.execute(interaction as unknown as ModalSubmitInteraction);
+        expect(prompt.awaitMessageComponent).not.toHaveBeenCalled();
+        for (const refresh of [false, true]) {
+            const config = await GuildConfigCache.fetchConfig(guildId, refresh);
+            expect(config.verificationRules?.rules[0].roles[0].id).toBe('old');
+        }
+    });
+
+    it('rejects a confirmation if the rules changed while the prompt was open', async () => {
+        const { interaction, prompt, choice } = request('sync');
+        prompt.awaitMessageComponent.mockImplementationOnce(async () => {
+            await GuildConfigModel.updateOne({ guildId }, { $set: { 'verificationRules.rules.0.roles': [currentRole] } });
+            return choice;
+        });
+        await offerBulkSync(interaction as unknown as ChatInputCommandInteraction);
+        expect(interaction.guild.members.fetch).not.toHaveBeenCalled();
+        expect(choice.editReply).toHaveBeenCalledWith(expect.objectContaining({ content: expect.stringContaining('changed') }));
+    });
+
+    it('stops before changing a member if the rules change after confirmation', async () => {
+        const { interaction, reports, add, remove, members } = request('cleanup');
+        interaction.guild.members.fetch.mockImplementationOnce(async () => {
+            const config = await GuildConfigCache.fetchOrCreate(guildId);
+            config.verificationRules = previous;
+            await config.save();
+            return members;
+        });
+        const handler = new VerifyRulesModalSubmitInteractionHandler({} as Client);
+        await handler.execute(interaction as unknown as ModalSubmitInteraction);
+        expect(add).not.toHaveBeenCalled();
+        expect(remove).not.toHaveBeenCalled();
+        expect(reports()[1].description).toContain('settings changed');
+    });
+
+    it('counts individual write failures without reporting a successful sync', async () => {
+        const { interaction, reports, add, choice } = request('sync');
+        add.mockRejectedValueOnce(new Error('Discord rejected the update'));
+        const handler = new VerifyRulesModalSubmitInteractionHandler({} as Client);
+        await handler.execute(interaction as unknown as ModalSubmitInteraction);
+        expect(reports()[1].title).toBe('Some roles still need attention');
+        expect(reports()[1].description).toContain('I couldn’t finish updating 1 member');
+        expect(reports()[1].description).toContain('`/verifyall`');
+        expect(reports()[1].description).not.toContain('<@1>');
+        const details = choice.followUp.mock.calls[0][0];
+        expect(details.ephemeral).toBe(true);
+        expect(details.allowedMentions).toEqual({ parse: [] });
+        expect(details.embeds[0].toJSON().description).toContain('<@1> — I couldn’t add <@&current>');
+        expect(add).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([false, true])(
+        'privately lists three failures and an overflow count, excluding blocked and skipped members (stopped = %s)',
+        async (stopped) => {
+            const { interaction, reports, choice, member, members } = request('sync');
+            for (const id of ['2', '3', '4', '5', '6']) members.set(id, { ...member, id });
+            if (stopped) members.set('7', { ...member, id: '7' });
+            const results: Record<string, assignments.AssignmentResult> = {
+                '1': { success: false, error: 'banned', bannedUserId: 'other-account' },
+                '2': { success: false, error: 'unverified' },
+                '7': { success: false, error: 'settings-changed' },
+            };
+            const failure: assignments.AssignmentResult = { success: false, error: 'partial-update', action: 'remove', roleId: 'old' };
+            jest.spyOn(assignments, 'assignGuildRoles').mockImplementation((_guild, id) => Promise.resolve(results[id] ?? failure));
+            await offerBulkSync(interaction as unknown as ChatInputCommandInteraction);
+            const publicResult = reports()[1].description;
+            expect(publicResult).toContain(stopped ? 'settings changed' : 'updating 4 members');
+            expect(publicResult).not.toMatch(/<@|blocked|other-account|unverified/i);
+            expect(choice.followUp).toHaveBeenCalledTimes(1);
+            const { embeds, ephemeral, allowedMentions } = choice.followUp.mock.calls[0][0];
+            expect(ephemeral).toBe(true);
+            expect(allowedMentions).toEqual({ parse: [] });
+            const details = embeds[0].toJSON().description;
+            expect(details).toContain('<@3> — Some roles changed. I couldn’t remove <@&old>');
+            expect(details).toContain('<@4>');
+            expect(details).toContain('<@5>');
+            expect(details).toContain('1 more');
+            expect(details).not.toMatch(/<@[1267]>|ban|other-account|unverified/i);
+        }
+    );
+
+    it('keeps failures private and the public result intact if the private follow-up expires', async () => {
+        const { interaction, reports, choice, add } = request('sync');
+        add.mockRejectedValueOnce(new Error('Permissions'));
+        choice.followUp.mockRejectedValueOnce(new Error('Expired interaction'));
+        await new VerifyRulesModalSubmitInteractionHandler({} as Client).execute(interaction as unknown as ModalSubmitInteraction);
+        expect(choice.followUp).toHaveBeenCalledTimes(1);
+        expect(reports()).toHaveLength(2);
+        expect(reports()[1].title).toBe('Some roles still need attention');
+        expect(reports()[1].description).not.toContain('<@1>');
+    });
+
+    it.each(['prompt', 'confirmation'])('stops if Discord omits a cached active role at %s', async (stage) => {
+        const { interaction, choice, prompt, add, remove } = request('sync');
+        const { roles } = interaction.guild;
+        const missing = roles.cache.clone();
+        missing.delete('old');
+        if (stage === 'confirmation') roles.fetch.mockResolvedValueOnce(roles.cache);
+        roles.fetch.mockResolvedValueOnce(missing);
+        await offerBulkSync(interaction as unknown as ChatInputCommandInteraction);
+        expect(interaction.guild.members.fetch).not.toHaveBeenCalled();
+        expect(add).not.toHaveBeenCalled();
+        expect(remove).not.toHaveBeenCalled();
+        if (stage === 'prompt') expect(prompt.awaitMessageComponent).not.toHaveBeenCalled();
+        else expect(choice.editReply).toHaveBeenCalledWith(expect.objectContaining({ content: expect.stringContaining('changed') }));
+    });
+
+    it('does not remove released roles if an assignment target vanished before confirmation', async () => {
+        const { interaction, choice, add, remove } = request('cleanup');
+        const { roles } = interaction.guild;
+        const missing = roles.cache.clone();
+        missing.delete('current');
+        roles.fetch.mockResolvedValueOnce(roles.cache).mockResolvedValueOnce(roles.cache).mockResolvedValueOnce(missing);
+        const handler = new VerifyRulesModalSubmitInteractionHandler({} as Client);
+        await handler.execute(interaction as unknown as ModalSubmitInteraction);
+        expect(choice.editReply).toHaveBeenCalledWith(expect.objectContaining({ content: expect.stringContaining('changed') }));
+        expect(add).not.toHaveBeenCalled();
+        expect(remove).not.toHaveBeenCalled();
+    });
+
+    it('mentions a role that exists but is above the bot and names a deleted role by its saved ID', async () => {
+        const { interaction, prompt } = request('sync');
+        const config = await GuildConfigModel.findOne({ guildId });
+        config!.verificationRules!.rules[0].roles = [oldRole, currentRole];
+        await config!.save();
+        interaction.guild.roles.cache.get('current')!.editable = false;
+        interaction.guild.roles.cache.delete('old');
+        await offerBulkSync(interaction as unknown as ChatInputCommandInteraction);
+        const description = interaction.editReply.mock.calls[0][0].embeds[0].toJSON().description;
+        expect(description).toContain('<@&current>');
+        expect(description).toContain('`Old` (old)');
+        expect(description).not.toContain('<@&old>');
+        expect(prompt.awaitMessageComponent).not.toHaveBeenCalled();
+    });
+
+    it('explains which role leaves verification when saving while disabled', async () => {
+        const { interaction, prompt } = request('sync');
+        await GuildConfigModel.updateOne({ guildId }, { enableVerification: false });
+        await new VerifyRulesModalSubmitInteractionHandler({} as Client).execute(interaction as unknown as ModalSubmitInteraction);
+        const { description, footer } = interaction.editReply.mock.calls[0][0].embeds[0].toJSON();
+        expect(description).toContain('`/config`');
+        expect(description).toContain('no longer add or remove <@&old>');
+        expect(description).toContain('Members who have it keep it.');
+        expect(footer).toBeUndefined();
+        expect(prompt.awaitMessageComponent).not.toHaveBeenCalled();
+    });
+
+    it('omits deleted roles from a disabled import confirmation', async () => {
+        const { interaction } = request('sync');
+        await GuildConfigModel.updateOne({ guildId }, { enableVerification: false });
+        interaction.guild.roles.cache.delete('old');
+        await new VerifyRulesModalSubmitInteractionHandler({} as Client).execute(interaction as unknown as ModalSubmitInteraction);
+        const description = interaction.editReply.mock.calls[0][0].embeds[0].toJSON().description;
+        expect(description).toBe('Rules saved. Turn on verification with `/config`.');
+    });
+
+    it('only lists roles that verification really releases when a legacy server imports while disabled', async () => {
+        const { interaction } = request('sync');
+        const legacy = { id: '865768247366385664', name: 'Unverified' };
+        interaction.guild.id = '767143197813112833';
+        interaction.guild.roles.cache.set(legacy.id, { ...legacy, editable: true });
+        await GuildConfigModel.create({
+            guildId: interaction.guild.id,
+            enableVerification: false,
+            verificationRules: { ...previous, rules: [{ ...previous.rules[0], roles: [oldRole, legacy] }] },
+        });
+        await new VerifyRulesModalSubmitInteractionHandler({} as Client).execute(interaction as unknown as ModalSubmitInteraction);
+        const description = interaction.editReply.mock.calls[0][0].embeds[0].toJSON().description;
+        expect(description).toContain('no longer add or remove <@&old>');
+        expect(description).not.toContain(legacy.id);
+    });
+
+    it('shows progress without including unverified members in cleanup or success totals', async () => {
+        const { interaction, members, member, add, remove, reports, choice } = request('cleanup');
+        members.set('2', { ...member, id: '2' });
+        const clock = jest.spyOn(Date, 'now');
+        let time = Date.now();
+        clock.mockImplementation(() => (time += 9000));
+        await new VerifyRulesModalSubmitInteractionHandler({} as Client).execute(interaction as unknown as ModalSubmitInteraction);
+        expect(remove).toHaveBeenCalledTimes(1);
+        expect(add).toHaveBeenCalledTimes(1);
+        const [start, middle, finish] = reports();
+        expect(start.description).toContain('░'.repeat(20));
+        expect(start.description).toContain('0/2 members processed');
+        expect(middle.description).toContain('█'.repeat(10) + '░'.repeat(10));
+        expect(middle.description).toContain('1/2 members processed');
+        expect(finish.title).toBe('Sync complete');
+        expect(finish.description).toContain('2/2 members processed');
+        expect(choice.followUp).not.toHaveBeenCalled();
+        expect(finish.description).toContain('Updated 1 member.');
+        expect(finish.description).not.toMatch(/skipped|failed|blocked/i);
+    });
+
+    it('does not claim to keep a legacy role still removed by the active sync policy', async () => {
+        const { interaction, prompt } = request('skip');
+        await offerBulkSync(interaction as unknown as ChatInputCommandInteraction, [oldRole]);
+        const { embeds, components } = interaction.editReply.mock.calls[0][0];
+        expect(embeds[0].data.description).not.toContain('Members keep');
+        expect(components[0].components.map((button: { data: { custom_id: string } }) => button.data.custom_id)).toEqual(['sync', 'skip']);
+        expect(prompt.awaitMessageComponent).toHaveBeenCalledTimes(1);
+    });
+
+    it('handles a server with no eligible members without claiming any role updates', async () => {
+        const { interaction, members, add, remove, reports } = request('sync');
+        members.clear();
+        await offerBulkSync(interaction as unknown as ChatInputCommandInteraction);
+        expect(add).not.toHaveBeenCalled();
+        expect(remove).not.toHaveBeenCalled();
+        expect(reports()).toEqual([expect.objectContaining({ title: 'Sync complete', description: 'No eligible members to update.' })]);
+    });
+
+    it.each([true, false])('retries a failed read once with fresh member data (recovers = %s)', async (recovers) => {
+        const { interaction, members, reports, member } = request('sync');
+        const { fetch } = interaction.guild.members;
+        fetch.mockResolvedValueOnce(members).mockRejectedValueOnce(new Error('Temporary failure'));
+        if (recovers) fetch.mockResolvedValueOnce(member);
+        else fetch.mockRejectedValueOnce(new Error('Still unavailable'));
+        await offerBulkSync(interaction as unknown as ChatInputCommandInteraction);
+        expect(fetch).toHaveBeenCalledTimes(3);
+        expect(fetch).toHaveBeenLastCalledWith({ user: '1', force: true });
+        expect(reports()[1].description).toContain(recovers ? 'already up to date' : 'I couldn’t finish updating 1 member');
+    });
+
+    it('warns that a partial cleanup needs manual review without replaying the writes', async () => {
+        const { interaction, add, remove, reports } = request('cleanup');
+        add.mockRejectedValueOnce(new Error('Permissions'));
+        await new VerifyRulesModalSubmitInteractionHandler({} as Client).execute(interaction as unknown as ModalSubmitInteraction);
+        expect(add).toHaveBeenCalledTimes(1);
+        expect(remove).toHaveBeenCalledTimes(1);
+        expect(reports()[1].description).toContain('Check old roles manually');
+    });
+
+    it('completes an approved cleanup even when the progress message is deleted', async () => {
+        const { interaction, progress, add, remove, members, member, reports } = request('cleanup');
+        await UserModel.create({
+            discordId: '3',
+            verified: true,
+            department: 'CS',
+            uwid: 'other',
+            o365CreatedDate: new Date('2023-06-01'),
+        });
+        members.set('3', { ...member, id: '3' });
+        progress.edit.mockRejectedValue(new Error('message deleted'));
+        const clock = jest.spyOn(Date, 'now');
+        let now = Date.now();
+        clock.mockImplementation(() => (now += 9000));
+        const handler = new VerifyRulesModalSubmitInteractionHandler({} as Client);
+        await handler.execute(interaction as unknown as ModalSubmitInteraction);
+        expect(reports()[2].description).toContain('2/2 members processed');
+        expect(add).toHaveBeenCalledTimes(2);
+        expect(remove).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps the interruption message as the final progress update', async () => {
+        const { interaction, progress, reports } = request('sync');
+        interaction.guild.members.fetch.mockRejectedValueOnce(new Error('Could not fetch guild members'));
+        await offerBulkSync(interaction as unknown as ChatInputCommandInteraction);
+        expect(progress.edit).toHaveBeenCalledTimes(1);
+        expect(reports()[0].title).toBe('Sync stopped');
+    });
+});

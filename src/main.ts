@@ -2,7 +2,7 @@ import 'dotenv/config';
 import mongoose from 'mongoose';
 import { GatewayIntentBits, Partials } from 'discord.js';
 import Client from './Client';
-import { RoleAssignmentService } from './services/roleAssignmentService';
+import { loadCustomImports } from './services/customImports';
 import { logger } from '#util/logger';
 import { register, collectDefaultMetrics } from 'prom-client';
 
@@ -34,7 +34,7 @@ async function init(): Promise<void> {
             logger.error(e, e.message);
         });
 
-    RoleAssignmentService.parseCustomImports();
+    loadCustomImports();
 
     await client.login(process.env.DISCORD_TOKEN);
 }

@@ -1,17 +1,9 @@
-import {
-    ChatInputCommandInteraction,
-    ActionRowBuilder,
-    ButtonBuilder,
-    EmbedBuilder,
-    codeBlock,
-    inlineCode,
-    PermissionsBitField,
-    ButtonStyle,
-} from 'discord.js';
+import { VERIFICATION_ADMIN_PERMISSIONS } from '#util/constants';
+import { ChatInputCommandInteraction, ActionRowBuilder, ButtonBuilder, PermissionsBitField, ButtonStyle } from 'discord.js';
 import { ChatCommand } from '../ChatCommand';
 import Client from '#src/Client';
 import { GuildConfigCache } from '#util/guildConfigCache';
-import { serializeVerificationRules } from '#util/verification';
+import { verificationRulesMessage } from '#util/roleMessages';
 
 export class VerifyRules extends ChatCommand {
     constructor(client: Client) {
@@ -22,7 +14,7 @@ export class VerifyRules extends ChatCommand {
             guildOnly: true,
             isTextCommand: false,
             clientPermissions: [PermissionsBitField.Flags.ManageRoles],
-            userPermissions: [PermissionsBitField.Flags.ManageGuild, PermissionsBitField.Flags.ManageRoles],
+            userPermissions: VERIFICATION_ADMIN_PERMISSIONS,
         });
     }
 
@@ -34,11 +26,6 @@ export class VerifyRules extends ChatCommand {
         const button = new ActionRowBuilder<ButtonBuilder>().addComponents(
             new ButtonBuilder().setCustomId(`verifyRules`).setLabel('Update Rules').setStyle(ButtonStyle.Primary)
         );
-        const embed = new EmbedBuilder().setColor('Blue').setTitle('Verification Rules').setDescription(`Verification is ${
-            config.enableVerification ? 'enabled' : `disabled. Enable it using ${inlineCode('/config')}`
-        }. [Click here to create or modify a ruleset.](https://sebot.sunnyzuo.com/)
-                ${codeBlock(serializeVerificationRules(config.verificationRules))}`);
-
-        await interaction.editReply({ embeds: [embed], components: [button] });
+        await interaction.editReply({ ...verificationRulesMessage(config), components: [button] });
     }
 }

@@ -117,3 +117,6 @@ dist
 
 # Data files
 src/data/**/*.json
+
+# Local project plans
+/plans/

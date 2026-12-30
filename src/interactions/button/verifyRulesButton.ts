@@ -1,9 +1,9 @@
+import { VERIFICATION_ADMIN_PERMISSIONS } from '#util/constants';
 import {
     ButtonInteraction,
     ActionRowBuilder,
     EmbedBuilder,
     ModalBuilder,
-    PermissionsBitField,
     TextInputBuilder,
     TextInputStyle,
     ModalActionRowComponentBuilder,
@@ -26,11 +26,12 @@ export class VerifyRulesButton implements ButtonInteractionHandler {
         if (!interaction.inCachedGuild()) return;
         const member = interaction.member;
 
-        // TODO: refactor into more generic permission checker
-        if (!member.permissions.has(PermissionsBitField.Flags.ManageGuild)) {
+        if (!member.permissions.has(VERIFICATION_ADMIN_PERMISSIONS)) {
             await interaction.reply({
                 embeds: [
-                    new EmbedBuilder().setDescription('You must have the Manage Guild permission to use this button.').setColor('Red'),
+                    new EmbedBuilder()
+                        .setDescription('You need Manage Server and Manage Roles to update verification rules.')
+                        .setColor('Red'),
                 ],
             });
             return;

@@ -17,6 +17,6 @@ export class RequestVerificationLink implements ButtonInteractionHandler {
 
     async execute(interaction: ButtonInteraction): Promise<void> {
         await interaction.deferReply({ ephemeral: true });
-        await sendVerificationReplies(this.client, interaction, interaction.user);
+        await sendVerificationReplies(this.client, interaction);
     }
 }

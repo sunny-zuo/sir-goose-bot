@@ -9,13 +9,13 @@ import {
     Guild,
     StringSelectMenuInteraction,
 } from 'discord.js';
-import { GuildConfigCache } from '#util/guildConfigCache';
-import { RoleAssignmentService } from '#services/roleAssignmentService';
-import { findUserVerificationData } from '#models/user.model';
-import VerificationOverrideModel, { OverrideScope } from '#models/verificationOverride.model';
+import { previewGuildRoles } from '#services/roleAssignmentService';
+import { describeProblem, roleMentions } from '#util/roleMessages';
+import { OverrideScope } from '#models/verificationOverride.model';
+import { findActiveOverride } from '#services/verificationOverrides';
 import { logger } from '#util/logger';
 import { renderDeleteConfirmationScreen } from './verifyOverrideDelete';
-import { catchUnknownMessage } from '#util/message';
+import { catchUnknownMessage, waitForButton } from '#util/message';
 
 export async function handleViewOverride(
     interaction: ChatInputCommandInteraction | StringSelectMenuInteraction,
@@ -23,53 +23,23 @@ export async function handleViewOverride(
     guild: Guild
 ): Promise<void> {
     try {
-        if (!interaction.deferred) {
-            // this method should generally only be called by a method that first defers the reply
-            // and decides if it should be ephemeral, but try deferring the reply if needed anyway
-            await interaction.deferReply();
-        }
-
-        const guildConfig = await GuildConfigCache.fetchConfig(guild.id);
-
-        // fetch only GUILD scoped overrides as global overrides are managed separately
-        const override = await VerificationOverrideModel.findOne({
-            discordId: targetUser.id,
-            guildId: guild.id,
-            scope: OverrideScope.GUILD,
-            deleted: { $exists: false },
-        });
+        const [override, preview] = await Promise.all([
+            findActiveOverride({ scope: OverrideScope.GUILD, guildId: guild.id }, targetUser.id),
+            previewGuildRoles(guild, targetUser.id),
+        ]);
+        const roles = preview.success
+            ? roleMentions(preview.value.desired) || 'No roles match the current rules.'
+            : describeProblem(preview);
 
         if (!override) {
-            // Calculate roles from normal verification (without override) to display
-            let rolesFromVerificationInfo = '*None* (user is unverified)';
-
-            if (guildConfig && guildConfig.verificationRules) {
-                const userInfo = await findUserVerificationData(targetUser.id);
-
-                if (userInfo && userInfo.verified && userInfo.department && userInfo.o365CreatedDate) {
-                    const roleData = RoleAssignmentService.getMatchingRoleData(
-                        userInfo,
-                        guildConfig,
-                        false // don't skip custom imports for normal verification
-                    );
-
-                    if (roleData.length > 0) {
-                        rolesFromVerificationInfo = roleData.map((role) => `<@&${role.id}>`).join(', ');
-                    } else {
-                        rolesFromVerificationInfo =
-                            '*None* (user is verified, but is not assigned any roles due to the verification rule configuration)';
-                    }
-                }
-            }
-
             const embed = new EmbedBuilder()
                 .setColor('Yellow')
                 .setTitle(`No Verification Override Found`)
                 .setThumbnail(targetUser.displayAvatarURL())
                 .setDescription(`${targetUser} does not have a verification override in this guild.`)
                 .addFields({
-                    name: 'Roles Assigned from Verification',
-                    value: rolesFromVerificationInfo,
+                    name: 'Expected verification roles',
+                    value: roles,
                 })
                 .addFields({
                     name: 'Need to create an override?',
@@ -81,39 +51,11 @@ export async function handleViewOverride(
             return;
         }
 
-        // calculate roles based on override
-        const assignedRoles: string[] = [];
-
-        if (guildConfig && guildConfig.verificationRules) {
-            const userInfo = await findUserVerificationData(targetUser.id, guild.id);
-
-            // only calculate roles if we have the required data
-            if (userInfo.verified && userInfo.department && userInfo.o365CreatedDate) {
-                const roleData = RoleAssignmentService.getMatchingRoleData(
-                    userInfo,
-                    guildConfig,
-                    true // skip custom imports so override takes precedence
-                );
-
-                // convert role data to role mentions
-                assignedRoles.push(...roleData.map((role) => `<@&${role.id}>`));
-            }
-        }
-
-        // check if user is currently in the guild
-        const member = await guild.members.fetch(targetUser.id).catch(() => null);
-        const userInGuild = member !== null;
-
         // create detailed embed for override information
         const embed = new EmbedBuilder()
             .setColor('Blue')
             .setTitle(`Verification Override for ${targetUser.displayName}`)
             .setThumbnail(targetUser.displayAvatarURL());
-
-        // add footer if user is not in guild
-        if (!userInGuild) {
-            embed.setFooter({ text: 'Note: This user is not currently in the guild, but the override will apply if they rejoin.' });
-        }
 
         // Add override status and details
         embed.addFields(
@@ -129,7 +71,7 @@ export async function handleViewOverride(
             },
             {
                 name: 'Entrance Year',
-                value: inlineCode(override.o365CreatedDate?.getFullYear().toString() ?? '<not overridden>'),
+                value: inlineCode(override.o365CreatedDate?.getUTCFullYear().toString() ?? '<not overridden>'),
                 inline: true,
             }
         );
@@ -147,8 +89,8 @@ export async function handleViewOverride(
                 inline: true,
             },
             {
-                name: 'Roles Assigned from Verification',
-                value: assignedRoles.length > 0 ? assignedRoles.join(', ') : '*none assigned*',
+                name: 'Expected verification roles',
+                value: roles,
                 inline: false,
             }
         );
@@ -161,25 +103,10 @@ export async function handleViewOverride(
 
         const message = await interaction.editReply({ embeds: [embed], components: [buttonRow] });
 
-        message
-            .awaitMessageComponent({ time: 1000 * 60 * 10, filter: (i) => i.user.id === interaction.user.id })
-            .then(async (i) => {
-                if (!i.isButton()) return;
-
-                if (i.customId === `verifyoverrideViewDelete_${targetUser.id}`) {
-                    // start delete confirmation flow
-                    await i.deferReply();
-                    await interaction.editReply({ components: [] }).catch(catchUnknownMessage);
-                    await renderDeleteConfirmationScreen(i, targetUser, guild, override);
-                }
-            })
-            .catch(async (e) => {
-                if (e.name === 'Error [InteractionCollectorError]') {
-                    await interaction.editReply({ components: [] }).catch(catchUnknownMessage);
-                } else {
-                    throw e;
-                }
-            });
+        const choice = await waitForButton(message, interaction.user.id, 10);
+        if (choice) await choice.deferReply({ ephemeral: true });
+        await interaction.editReply({ components: [] }).catch(catchUnknownMessage);
+        if (choice) await renderDeleteConfirmationScreen(choice, targetUser, guild, override);
     } catch (error) {
         logger.error(error, 'Error in handleViewSubcommand');
 

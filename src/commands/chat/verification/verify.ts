@@ -2,6 +2,7 @@ import { ChatInputCommandInteraction, EmbedBuilder, GuildMember, PermissionsBitF
 import Client from '#src/Client';
 import { ChatCommand } from '../ChatCommand';
 import { GuildConfigCache } from '#util/guildConfigCache';
+import { verificationSetupHint } from '#util/roleMessages';
 import { sendVerificationReplies } from '#util/verification';
 
 export class Verify extends ChatCommand {
@@ -17,7 +18,7 @@ export class Verify extends ChatCommand {
     }
 
     async execute(interaction: ChatInputCommandInteraction): Promise<void> {
-        await interaction.deferReply();
+        await interaction.deferReply({ ephemeral: true });
 
         const config = await GuildConfigCache.fetchConfig(interaction.guild?.id);
 
@@ -26,8 +27,7 @@ export class Verify extends ChatCommand {
 
             let infoString = 'This server does not have verification enabled.';
             if (member && member.permissions.has(PermissionsBitField.Flags.ManageGuild)) {
-                infoString +=
-                    '\nLooking to enable verification? [Read the guide.](https://sir-goose.notion.site/sir-goose/Setting-Up-Verification-0f309b2a00fc4e198b5f2182d2452fcd)';
+                infoString += `\n${verificationSetupHint}`;
             }
 
             const embed = new EmbedBuilder().setDescription(infoString).setColor('Yellow');
@@ -35,6 +35,6 @@ export class Verify extends ChatCommand {
             return;
         }
 
-        await sendVerificationReplies(this.client, interaction, interaction.user);
+        await sendVerificationReplies(this.client, interaction);
     }
 }

@@ -1,6 +1,6 @@
+import { VERIFICATION_ADMIN_PERMISSIONS } from '#util/constants';
 import {
     ChatInputCommandInteraction,
-    EmbedBuilder,
     PermissionsBitField,
     ApplicationCommandOption,
     ApplicationCommandOptionType,
@@ -8,12 +8,11 @@ import {
 } from 'discord.js';
 import { ChatCommand } from '../ChatCommand';
 import Client from '#src/Client';
-import { GuildConfigCache } from '#util/guildConfigCache';
+import { beginOverride } from './verifyOverrideFlows/verifyOverrideAccess';
 import { handleViewOverride } from './verifyOverrideFlows/verifyOverrideView';
 import { handleDeleteOverride } from './verifyOverrideFlows/verifyOverrideDelete';
 import { handleCreateOverride } from './verifyOverrideFlows/verifyOverrideCreate';
 import { handleListOverrides } from './verifyOverrideFlows/verifyOverrideList';
-import { AdminConfigCache } from '#util/adminConfigCache';
 import { logger } from '#util/logger';
 
 export class VerifyOverride extends ChatCommand {
@@ -31,6 +30,7 @@ export class VerifyOverride extends ChatCommand {
                 },
                 {
                     name: 'department',
+                    maxLength: 100,
                     description: '[Optional] The verification department to set for the chosen user.',
                     type: ApplicationCommandOptionType.String,
                     required: false,
@@ -86,8 +86,9 @@ export class VerifyOverride extends ChatCommand {
             category: 'Admin',
             options: VerifyOverride.options,
             guildOnly: true,
+            isTextCommand: false,
             clientPermissions: [PermissionsBitField.Flags.ManageRoles],
-            userPermissions: [PermissionsBitField.Flags.ManageGuild, PermissionsBitField.Flags.ManageRoles],
+            userPermissions: VERIFICATION_ADMIN_PERMISSIONS,
         });
     }
 
@@ -95,66 +96,35 @@ export class VerifyOverride extends ChatCommand {
         interaction: ChatInputCommandInteraction,
         args: Omit<CommandInteractionOptionResolver, 'getMessage' | 'getFocused'>
     ): Promise<void> {
-        await interaction.deferReply();
-
-        const config = await GuildConfigCache.fetchConfig(interaction.guild!.id);
-        if (!config.enableVerification) {
-            await interaction.editReply({
-                embeds: [
-                    new EmbedBuilder()
-                        .setColor('Red')
-                        .setDescription(
-                            'Verification is not enabled in this server.\n\nLooking to enable verification? [Read the guide.](https://sir-goose.notion.site/sir-goose/Setting-Up-Verification-0f309b2a00fc4e198b5f2182d2452fcd)'
-                        ),
-                ],
-            });
-            return;
-        }
-
-        const inPreview = (await AdminConfigCache.getConfig(AdminConfigCache.FLAGS.VERIFY_OVERRIDE_PREVIEW, 'false')) === 'true';
-        if (inPreview) {
-            const allowedGuildsRaw = await AdminConfigCache.getConfig(AdminConfigCache.FLAGS.VERIFY_OVERRIDE_GUILDS, '');
-            const allowedGuildIds = allowedGuildsRaw
-                .split(',')
-                .map((id) => id.trim())
-                .filter((id) => id.length > 0);
-
-            if (!interaction.guildId || !allowedGuildIds.includes(interaction.guildId)) {
-                await interaction.editReply({
-                    embeds: [
-                        new EmbedBuilder()
-                            .setColor('Yellow')
-                            .setDescription(
-                                'This feature is in private preview. Want early access? Ask in the [support server](https://discord.gg/KHByMmrrw2).'
-                            ),
-                    ],
-                });
-                return;
-            }
-        }
+        const guild = await beginOverride(interaction);
+        if (!guild) return;
 
         const subcommand = args.getSubcommand();
         switch (subcommand) {
             case 'create': {
                 const users = [args.getUser('user', true)];
-                const customDept = args.getString('department') ?? undefined;
-                const customYear = args.getNumber('entranceyear')?.toString();
+                const customDept = args.getString('department')?.trim() || undefined;
+                const customYear = args.getNumber('entranceyear');
+                if (customYear !== null && !Number.isInteger(customYear)) {
+                    await interaction.editReply('Please enter a whole entrance year.');
+                    return;
+                }
 
-                await handleCreateOverride(interaction, interaction.user, users, customDept, customYear);
+                await handleCreateOverride(interaction, users, customDept, customYear?.toString());
                 break;
             }
             case 'view': {
                 const targetUser = args.getUser('user', true);
-                await handleViewOverride(interaction, targetUser, interaction.guild!);
+                await handleViewOverride(interaction, targetUser, guild);
                 break;
             }
             case 'delete': {
                 const targetUser = args.getUser('user', true);
-                await handleDeleteOverride(interaction, targetUser, interaction.guild!);
+                await handleDeleteOverride(interaction, targetUser, guild);
                 break;
             }
             case 'list': {
-                await handleListOverrides(interaction, interaction.guild!);
+                await handleListOverrides(interaction, guild);
                 break;
             }
             default:

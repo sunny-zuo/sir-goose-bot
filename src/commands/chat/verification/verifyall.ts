@@ -1,16 +1,33 @@
-import { ButtonInteraction, ChatInputCommandInteraction, EmbedBuilder, PermissionsBitField } from 'discord.js';
+import { VERIFICATION_ADMIN_PERMISSIONS } from '#util/constants';
+import {
+    ActionRowBuilder,
+    ButtonBuilder,
+    ButtonStyle,
+    ChatInputCommandInteraction,
+    EmbedBuilder,
+    Guild,
+    inlineCode,
+    Message,
+    ModalSubmitInteraction,
+    PermissionsBitField,
+    userMention,
+} from 'discord.js';
 import Client from '#src/Client';
 import { ChatCommand } from '../ChatCommand';
 import { GuildConfigCache } from '#util/guildConfigCache';
-import { RoleAssignmentService } from '#services/roleAssignmentService';
+import { assignGuildRoles, assignmentStatus } from '#services/roleAssignmentService';
+import { guildRoleRules } from '#services/guildRoleRules';
+import { configuredRoles } from '#src/verification/roles';
+import { waitForButton } from '#util/message';
 import { logger } from '#util/logger';
-import { GuildConfig } from '#src/models/guildConfig.model';
+import { RoleData } from '#types/Verification';
+import { describeProblem, roleMentions } from '#util/roleMessages';
 
 export class VerifyAll extends ChatCommand {
     constructor(client: Client) {
         super(client, {
             name: 'verifyall',
-            description: 'Verify all existing users in the server that would be verified',
+            description: 'Review and sync roles for members with a linked account or complete override',
             category: 'Admin',
             cooldownSeconds: 3600,
             cooldownMaxUses: 5,
@@ -18,7 +35,7 @@ export class VerifyAll extends ChatCommand {
             isSlashCommand: true,
             guildOnly: true,
             clientPermissions: [PermissionsBitField.Flags.ManageRoles],
-            userPermissions: [PermissionsBitField.Flags.ManageGuild, PermissionsBitField.Flags.ManageRoles],
+            userPermissions: VERIFICATION_ADMIN_PERMISSIONS,
         });
     }
 
@@ -26,109 +43,172 @@ export class VerifyAll extends ChatCommand {
         if (!interaction.guild) return;
         await interaction.deferReply();
 
-        const config = await GuildConfigCache.fetchConfig(interaction.guild.id);
-        if (!config.enableVerification) {
-            await interaction.editReply({
-                embeds: [
-                    new EmbedBuilder()
-                        .setColor('Red')
-                        .setDescription(
-                            'Verification is not enabled in this server.\n\nLooking to enable verification? [Read the guide.](https://sir-goose.notion.site/sir-goose/Setting-Up-Verification-0f309b2a00fc4e198b5f2182d2452fcd)'
-                        ),
-                ],
-            });
-            return;
-        }
+        await offerBulkSync(interaction);
+    }
+}
 
-        const invalidRoles = await RoleAssignmentService.getInvalidRoles(interaction.guild);
-
-        if (invalidRoles.length > 0) {
-            const invalidRoleText = invalidRoles.map((role) => `• \`${role.name}\` (id: ${role.id})`).join('\n');
-
-            await this.sendErrorEmbed(
-                interaction,
-                'Invalid Roles',
-                `The following roles in the ruleset either do not exist or can't be assigned by the bot:
-
-                ${invalidRoleText}
-
-                Make sure that the bot has the Manage Roles permission, is placed correctly in the role hierarchy and that all roles exist.
-                `
-            );
-            return;
-        }
-
-        await VerifyAll.assignRolesWithProgressBar(interaction);
+export async function offerBulkSync(interaction: ChatInputCommandInteraction | ModalSubmitInteraction, released?: readonly RoleData[]) {
+    const { guild } = interaction;
+    if (!guild) return;
+    // A full fetch can leave deleted IDs in discord.js's cache. Only the returned
+    // collection represents the roles Discord actually reported.
+    const [config, available] = await Promise.all([GuildConfigCache.fetchConfig(guild.id), guild.roles.fetch()]);
+    const checked = guildRoleRules(config, available);
+    const title = released ? 'Rules saved' : 'Sync verification roles?';
+    const managed = checked.success ? checked.value.managed : new Set(configuredRoles(config.verificationRules).map((role) => role.id));
+    const retired = released?.filter(({ id }) => available.has(id) && !managed.has(id)) ?? [];
+    // A destructive choice must show the complete list and be possible to carry out.
+    const canCleanUp =
+        checked.success &&
+        retired.length > 0 &&
+        retired.length <= 40 &&
+        retired.every(({ id }) => id !== guild.id && available.get(id)?.editable);
+    const lines = checked.success
+        ? [
+              `**Roles to sync**  ${roleMentions([...checked.value.managed.keys()], 40)}`,
+              'Sync applies to linked accounts and complete overrides. It can remove roles assigned manually.',
+          ]
+        : [describeProblem(checked, retired.length ? 15 : 20)];
+    if (retired.length) {
+        const names = roleMentions(
+            retired.map((role) => role.id),
+            40
+        );
+        const keep = canCleanUp ? 'Members keep these unless you choose **Sync and remove old roles**.' : 'Members keep these roles.';
+        lines.push(`**Removed from the rules**  ${names}\n${keep}`);
+    }
+    const embed = new EmbedBuilder().setTitle(title).setDescription(lines.join('\n\n'));
+    if (!checked.success) {
+        await interaction.editReply({ embeds: [embed.setColor('Orange')] });
+        return;
     }
 
-    static async assignRolesWithProgressBar(
-        interaction: ChatInputCommandInteraction | ButtonInteraction,
-        oldConfig?: GuildConfig
-    ): Promise<void> {
-        if (!interaction.guild) throw new Error('Guild not found, this should never happen');
-        if (!interaction.deferred) await interaction.deferReply({ fetchReply: true });
+    const revision = config.updatedAt?.getTime();
+    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+        new ButtonBuilder().setCustomId('sync').setLabel('Sync now').setStyle(ButtonStyle.Primary)
+    );
+    if (canCleanUp) {
+        row.addComponents(new ButtonBuilder().setCustomId('cleanup').setLabel('Sync and remove old roles').setStyle(ButtonStyle.Danger));
+    }
+    row.addComponents(new ButtonBuilder().setCustomId('skip').setLabel('Skip').setStyle(ButtonStyle.Secondary));
+    const prompt = await interaction.editReply({ embeds: [embed.setColor('Blue')], components: [row] });
+    const choice = await waitForButton(prompt, interaction.user.id);
+    if (choice?.customId !== 'sync' && !(choice?.customId === 'cleanup' && canCleanUp)) {
+        const skipped = {
+            embeds: [
+                new EmbedBuilder()
+                    .setTitle(title)
+                    .setColor('Blue')
+                    .setDescription('No roles changed. Current rules apply the next time each member syncs.'),
+            ],
+            components: [],
+        };
+        if (choice) await choice.update(skipped);
+        else await interaction.editReply(skipped);
+        return;
+    }
+    await choice.deferUpdate();
+    const cleanup = choice.customId === 'cleanup' ? retired : [];
+    const [current, roles] = await Promise.all([GuildConfigCache.fetchConfig(guild.id, true), guild.roles.fetch()]);
+    if (
+        !choice.memberPermissions?.has(VERIFICATION_ADMIN_PERMISSIONS) ||
+        current.updatedAt?.getTime() !== revision ||
+        !guildRoleRules(current, roles, { cleanup }).success
+    ) {
+        await choice.editReply({
+            content: 'Roles, permissions or verification settings changed. Review the rules again before syncing.',
+            embeds: [],
+            components: [],
+        });
+        return;
+    }
 
-        await interaction.guild.roles.fetch();
-        const members = await interaction.guild.members.fetch();
-        const total = members.size;
-        let progress = 0;
+    const message = await choice.editReply({ content: 'Loading members…', embeds: [], components: [] });
+    const details = await runBulkSync(guild, message, revision, cleanup);
+    if (!details) return;
 
-        const embed = this.generateProgressEmbed(progress, total);
+    // The progress message is public. Only the admin who confirmed the run should see member details.
+    await choice
+        .followUp({
+            ephemeral: true,
+            allowedMentions: { parse: [] },
+            embeds: [details],
+        })
+        .catch((error) => logger.warn({ err: error, guildId: guild.id }, 'Could not deliver private verification details'));
+}
 
-        // This will always return a Message if the bot user is in the guild
-        const message = await interaction.editReply({ embeds: [embed] });
+function progressBar(processed: number, total: number): string {
+    const width = 20;
+    const complete = Math.floor((processed / total) * width);
+    return `${inlineCode('█'.repeat(complete) + '░'.repeat(width - complete))}  ${processed}/${total} members processed`;
+}
 
-        const updateInterval = setInterval(async () => {
-            await message.edit({ embeds: [this.generateProgressEmbed(progress, total)] });
-        }, 8000);
+type BulkCounts = Record<ReturnType<typeof assignmentStatus>, number>;
 
-        try {
-            for (const member of members.values()) {
-                const service = new RoleAssignmentService(member.id);
-                const roleAssignment = await service.assignGuildRoles(interaction.guild, { log: false, oldConfig: oldConfig });
-                progress++;
+function summary({ changed, unchanged, failed }: BulkCounts, cleanup: boolean): string {
+    const done = [changed && `Updated ${changed} member${changed === 1 ? '' : 's'}.`, unchanged && `${unchanged} already up to date.`]
+        .filter(Boolean)
+        .join(' ');
+    if (!failed) return done || 'No eligible members to update.';
 
-                if (roleAssignment.success && (roleAssignment.value.assignedRoles.length > 0 || roleAssignment.value.updatedName)) {
-                    await new Promise((resolve) => setTimeout(resolve, 3000));
-                }
+    const retry = cleanup
+        ? 'Check old roles manually. `/verifyall` only syncs the current rules.'
+        : 'Check my role permissions, then run `/verifyall` again.';
+    const warning = `I couldn’t finish updating ${failed} member${failed === 1 ? '' : 's'}. ${retry}`;
+    return [done, warning].filter(Boolean).join('\n\n');
+}
+
+function privateFailureReport(examples: readonly string[], failed: number) {
+    if (!failed) return;
+    const more = failed - examples.length;
+    const description = examples.join('\n') + (more ? `\nAnd ${more} more.` : '');
+    return new EmbedBuilder().setColor('Orange').setTitle('Members to check').setDescription(description);
+}
+
+async function runBulkSync(guild: Guild, message: Message, revision: number | undefined, cleanup: readonly RoleData[]) {
+    // Losing access to the progress message must not interrupt an approved cleanup.
+    let processed = 0;
+    let total = 0;
+    const report = (title: string, color: 'Blue' | 'Green' | 'Orange', detail?: string) => {
+        const description = [total ? progressBar(processed, total) : '', detail].filter(Boolean).join('\n\n');
+        const embed = new EmbedBuilder().setTitle(title).setDescription(description).setColor(color);
+        return message.edit({ content: null, embeds: [embed] }).catch((error) => {
+            logger.warn({ err: error, guildId: guild.id, processed }, 'Could not display bulk verification progress');
+        });
+    };
+    const counts: BulkCounts = { changed: 0, unchanged: 0, blocked: 0, skipped: 0, failed: 0 };
+    const failures: string[] = [];
+    try {
+        const members = await guild.members.fetch();
+        total = members.size;
+        if (total) await report('Syncing verification roles', 'Blue');
+        let lastUpdate = Date.now();
+        for (const member of members.values()) {
+            const result = await assignGuildRoles(guild, member.id, { kind: 'bulk', revision, cleanup });
+            if (!result.success && (result.error === 'disabled' || result.error === 'settings-changed')) {
+                await report('Sync stopped', 'Orange', 'Verification settings changed. Review the rules before retrying.');
+                return privateFailureReport(failures, counts.failed);
             }
-        } catch (e) {
-            clearInterval(updateInterval);
-            logger.error(e, e.message);
-            await message.edit({
-                embeds: [
-                    new EmbedBuilder().setTitle('Unknown Error').setDescription(`
-                            We ran into an unknown error trying to verify all users.
-                            Please try again later or join the [support server](https://discord.gg/KHByMmrrw2) for help.
-
-                            **Progress Made Before Error:**
-                            ${this.generateProgressBar(progress, total)}
-                        `),
-                ],
-            });
+            const status = assignmentStatus(result);
+            counts[status]++;
+            if (status === 'failed' && !result.success && failures.length < 3) {
+                failures.push(`${userMention(member.id)} — ${describeProblem(result, 1)}`);
+            }
+            processed++;
+            if (processed < total && Date.now() - lastUpdate >= 8000) {
+                await report('Syncing verification roles', 'Blue');
+                lastUpdate = Date.now();
+            }
         }
-
-        clearInterval(updateInterval);
-        await message.edit({ embeds: [this.generateProgressEmbed(progress, total)] });
+        logger.info({ guildId: guild.id, ...counts }, 'Bulk verification complete');
+        await report(
+            counts.failed ? 'Some roles still need attention' : 'Sync complete',
+            counts.failed ? 'Orange' : 'Green',
+            summary(counts, cleanup.length > 0)
+        );
+    } catch (error) {
+        logger.error({ err: error, guildId: guild.id, processed }, 'Bulk role sync interrupted');
+        await report('Sync stopped', 'Orange', 'Review the rules and try again.');
     }
-
-    private static generateProgressEmbed(progress: number, total: number): EmbedBuilder {
-        return new EmbedBuilder()
-            .setTitle(progress !== total ? `Attempting to verify all ${total} users...` : `All ${total} users have been verified!`)
-            .setDescription(
-                `
-                This could take up to ${total * 3} seconds.
-
-                **Progress:**
-                ${this.generateProgressBar(progress, total)}
-            `
-            )
-            .setColor(progress === total ? 'Green' : 'Blue');
-    }
-
-    private static generateProgressBar(progress: number, total: number): string {
-        const width = 20;
-        const complete = Math.floor((progress / total) * width);
-        return `${'█'.repeat(complete)}${'░'.repeat(width - complete)} (${progress}/${total})`;
-    }
+    return privateFailureReport(failures, counts.failed);
 }

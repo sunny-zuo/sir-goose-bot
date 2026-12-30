@@ -1,4 +1,4 @@
-import { serializeVerificationRules, parseRule } from '../verification';
+import { serializeVerificationRules, parseRule } from '../verificationRules';
 import * as VerificationRoleUtil from '../verificationRoles';
 import { VerificationRules, VerificationImportV2, VerificationRuleImportV2 } from '#types/Verification';
 import { Collection, Role, Snowflake } from 'discord.js';

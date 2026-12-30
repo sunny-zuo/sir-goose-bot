@@ -1,5 +1,7 @@
+import { VERIFICATION_ADMIN_PERMISSIONS } from '#util/constants';
 import {
     ChatInputCommandInteraction,
+    DiscordjsErrorCodes,
     ActionRowBuilder,
     ButtonBuilder,
     EmbedBuilder,
@@ -9,173 +11,187 @@ import {
     inlineCode,
     User,
     ButtonInteraction,
-    UserSelectMenuBuilder,
     Guild,
+    UserSelectMenuBuilder,
     UserContextMenuCommandInteraction,
 } from 'discord.js';
-import { GuildConfigCache } from '#util/guildConfigCache';
+import type { Profile } from '#src/verification/identity';
 import { VerificationDefaultStartingYears, VerificationDepartmentList } from '#types/Verification';
-import { RoleAssignmentService } from '#services/roleAssignmentService';
-import UserModel, { findUserVerificationData, UserRequiredForVerification } from '#models/user.model';
-import VerificationOverrideModel, { OverrideScope } from '#models/verificationOverride.model';
+import { assignGuildRoles, previewGuildRoles, RolePreview } from '#services/roleAssignmentService';
+import { describeProblem, overrideRoleChanges } from '#util/roleMessages';
+import { logger } from '#util/logger';
+import { OverrideScope } from '#models/verificationOverride.model';
+import { createOverrides } from '#services/verificationOverrides';
+import { isDeepStrictEqual } from 'util';
 import { Modlog } from '#util/modlog';
 import { catchUnknownMessage } from '#util/message';
 
 export async function handleCreateOverride(
-    interaction: ChatInputCommandInteraction | ButtonInteraction | UserContextMenuCommandInteraction,
-    creator: User,
+    interaction: ChatInputCommandInteraction | UserContextMenuCommandInteraction,
     targetUsers: User[],
     selectedDept?: string,
     selectedYear?: string
 ) {
-    if (!interaction.deferred) await interaction.deferReply();
+    if (selectedDept && selectedDept.length > 100) {
+        await interaction.editReply('Department names must be 100 characters or fewer.');
+        return;
+    }
 
-    const embed = new EmbedBuilder().setColor('Blue').setTitle('Create Verification Override').setDescription(`
-        Manually set the department and/or entrance year of user(s) for verification purposes. You can use this feature to fix data inaccuracies or to manually verify a user in this server.
-
-        This override will last until it is deleted, so commands like ${inlineCode(
-            '/verifyall'
-        )} will use the overridden details and users will be verified with the overridden details if they rejoin the server.
-
-        To verify an unverified user, both the department and year must be set. If a field is not overridden, then it will fallback to using the user's info for the missing field.
-
-        If you want to create an override with a department or year not in the list, please provide it when you use ${inlineCode(
-            '/verifyoverride create'
-        )}.
-    `);
-
-    const message = await interaction.editReply({
+    const embed = new EmbedBuilder()
+        .setColor('Blue')
+        .setTitle('Create verification override')
+        .setDescription(
+            'Choose which profile fields to replace in this server. An overridden department replaces all imported departments. A year change keeps them.\n\n' +
+                'A member without a linked profile needs both a department and an entrance year to qualify. Overrides stay active after rejoining until an admin deletes them.\n\n' +
+                `Use ${inlineCode('/verifyoverride create')} to supply a value outside the lists.`
+        );
+    const selection = () => ({
+        attachments: [],
         embeds: [embed],
         components: renderSelectionComponents(targetUsers, selectedDept, selectedYear),
     });
-    let finished = false;
-    while (!finished) {
-        await message
-            .awaitMessageComponent({ time: 1000 * 60 * 10, filter: (i) => i.user.id === creator.id })
-            .then(async (i) => {
-                if (['verifyoverrideDepartmentSelect', 'verifyoverrideYearSelect'].includes(i.customId)) {
-                    if (!i.isStringSelectMenu())
-                        throw new Error("verifyoverride received dept select interaction that wasn't a string select");
+    const message = await interaction.editReply(selection());
+    // A fresh timeout on every click could outlive the original reply token.
+    const expiresAt = Date.now() + 10 * 60 * 1000;
+    const waitForChoice = () =>
+        message.awaitMessageComponent({ time: Math.max(1, expiresAt - Date.now()), filter: (i) => i.user.id === interaction.user.id });
+    const cancelled = { content: 'Override cancelled. No changes were made.', embeds: [], components: [], attachments: [] };
 
-                    if (i.customId === 'verifyoverrideDepartmentSelect') {
-                        selectedDept = i.values[0];
-                    } else if (i.customId === 'verifyoverrideYearSelect') {
-                        selectedYear = i.values[0];
-                    }
+    try {
+        for (;;) {
+            const choice = await waitForChoice();
+            if (!choice.inCachedGuild()) return;
+            if (choice.isUserSelectMenu()) {
+                targetUsers = [...choice.users.values()];
+                await choice.update(selection());
+                continue;
+            }
+            if (choice.isStringSelectMenu()) {
+                if (choice.customId === 'verifyoverrideDepartmentSelect') selectedDept = choice.values[0];
+                if (choice.customId === 'verifyoverrideYearSelect') selectedYear = choice.values[0];
+                await choice.update(selection());
+                continue;
+            }
+            if (!choice.isButton()) continue;
+            if (choice.customId === 'verifyoverrideCancel') {
+                await choice.update(cancelled);
+                return;
+            }
+            if (choice.customId !== 'verifyoverrideContinue' || (!selectedDept && !selectedYear)) continue;
 
-                    await i.update({
-                        components: renderSelectionComponents(targetUsers, selectedDept, selectedYear),
-                    });
-                } else if (i.customId === 'verifyoverrideUsersSelect') {
-                    if (!i.isUserSelectMenu()) throw new Error("verifyoverride received user select interaction that wasn't a select menu");
-
-                    targetUsers = [...i.users.values()];
-                    await i.update({
-                        components: renderSelectionComponents(targetUsers, selectedDept, selectedYear),
-                    });
-                } else if (i.customId === 'verifyoverrideCancel') {
-                    const embed = new EmbedBuilder()
-                        .setColor('Grey')
-                        .setDescription('This verification override creation was cancelled, so no changes were made.');
-
-                    await i.update({ embeds: [embed], components: [] });
-                    finished = true;
-                } else if (i.customId === 'verifyoverrideContinue') {
-                    if (!i.isButton()) throw new Error("verifyoverride received continue button interaction that wasn't a button");
-                    if (selectedDept === undefined && selectedYear === undefined)
-                        throw new Error('verifyoverride creation with nothing set');
-
-                    await i.deferUpdate();
-
-                    const existingOverrides = await VerificationOverrideModel.find({
-                        discordId: { $in: targetUsers.map((user) => user.id) },
-                        guildId: i.guild!.id,
-                        scope: OverrideScope.GUILD, // only look for GUILD overrides as GLOBAL is meant to be invisible to server owners
-                        deleted: { $exists: false },
-                    });
-
-                    if (existingOverrides.length > 0) {
-                        const existingOverridesString = existingOverrides
-                            .map(
-                                (override) =>
-                                    `* <@${override.discordId}> (department ${inlineCode(
-                                        override.department ?? '<not overridden>'
-                                    )}, year ${inlineCode(override.o365CreatedDate?.getFullYear().toString() ?? '<not overridden>')})`
-                            )
-                            .join('\n');
-
-                        const embed = new EmbedBuilder().setColor('Red')
-                            .setDescription(`The following selected users already have an override in this guild:
-                                ${existingOverridesString}
-                                
-\nPlease unselect the users with existing overrides and try again. If you want to modify an existing override, you must first delete it.`);
-
-                        await i.followUp({ embeds: [embed], ephemeral: true });
-                        return;
-                    }
-
-                    if (selectedDept && selectedYear) {
-                        await renderCreateOverrideConfirmationScreen(i, creator, targetUsers, selectedDept, selectedYear);
-                        finished = true;
-                        return;
-                    } else {
-                        const allUserIds = targetUsers.map((user) => user.id);
-                        const verifiedUsers = await UserModel.find({ verified: true, discordId: { $in: allUserIds } });
-
-                        if (verifiedUsers.length === allUserIds.length) {
-                            await renderCreateOverrideConfirmationScreen(i, creator, targetUsers, selectedDept, selectedYear);
-                            finished = true;
-                            return;
-                        } else {
-                            const unverifiedUsers = targetUsers.filter(
-                                (user) => !verifiedUsers.some((vUser) => vUser.discordId === user.id)
-                            );
-
-                            const existingFullGlobalOverrideUsers = (
-                                await VerificationOverrideModel.find({
-                                    discordId: { $in: unverifiedUsers.map((user) => user.id) },
-                                    o365CreatedDate: { $exists: true },
-                                    department: { $exists: true },
-                                    scope: OverrideScope.GLOBAL,
-                                    deleted: { $exists: false },
-                                }).lean()
-                            ).map((override) => override.discordId);
-
-                            const usersMissingOverride = unverifiedUsers.filter(
-                                (user) => !existingFullGlobalOverrideUsers.includes(user.id)
-                            );
-
-                            if (usersMissingOverride.length > 0) {
-                                const warnEmbed = new EmbedBuilder().setColor('Red')
-                                    .setDescription(`The following selected users are not verified:
-                                    ${usersMissingOverride.map((user) => `* <@${user.id}>`).join('\n')}
-
-                                    To create an override for an unverified user, both the department and year must be set. Please select a department and year, or unselect the unverified users and try again.`);
-
-                                await i.followUp({ embeds: [warnEmbed], ephemeral: true });
-                            } else {
-                                await renderCreateOverrideConfirmationScreen(i, creator, targetUsers, selectedDept, selectedYear);
-                                finished = true;
-                                return;
-                            }
-                        }
-                    }
-                }
-            })
-            .catch(async (e) => {
-                if (e.name === 'Error [InteractionCollectorError]') {
-                    const embed = new EmbedBuilder()
-                        .setColor('Grey')
-                        .setDescription('This verification override creation expired, so no changes were made.');
-
-                    await interaction.editReply({ embeds: [embed], components: [] }).catch(catchUnknownMessage);
-                    finished = true;
-                } else {
-                    throw e;
-                }
-            });
+            await choice.deferUpdate();
+            const values = { department: selectedDept, entranceYear: selectedYear ? Number(selectedYear) : undefined };
+            const plans = await proposedPlans(choice.guild, targetUsers, values);
+            const { issues, changes } = describeOverrides(targetUsers, plans);
+            if (issues.length) {
+                await choice.followUp({
+                    embeds: [new EmbedBuilder().setColor('Red').setDescription(issues.join('\n'))],
+                    ephemeral: true,
+                });
+                continue;
+            }
+            await choice.editReply(confirmation(choice.guild, values, changes));
+            const answer = await waitForChoice();
+            if (!answer.isButton() || !answer.inCachedGuild()) return;
+            if (answer.customId === 'verifyoverrideConfirmBack') {
+                await answer.update(selection());
+                continue;
+            }
+            if (answer.customId !== 'verifyoverrideConfirmCreate') {
+                await answer.update(cancelled);
+                return;
+            }
+            await saveOverrides(answer, targetUsers, values, plans);
+            return;
+        }
+    } catch (error) {
+        if (error.code !== DiscordjsErrorCodes.InteractionCollectorError) throw error;
+        await interaction
+            .editReply({ content: 'Override creation expired. No changes were made.', embeds: [], components: [], attachments: [] })
+            .catch(catchUnknownMessage);
     }
 }
+
+function proposedPlans(guild: Guild, users: User[], values: Partial<Profile>) {
+    return Promise.all(users.map((user) => previewGuildRoles(guild, user.id, { kind: 'create', values })));
+}
+
+function describeOverrides(users: User[], previews: RolePreview[]) {
+    const issues: string[] = [];
+    const changes: { user: User; preview: RolePreview }[] = [];
+    for (const [index, preview] of previews.entries()) {
+        const user = users[index];
+        if (!preview.success) {
+            issues.push(`${user} — ${describeProblem(preview, users.length === 1 ? 5 : 1)}`);
+        } else if (preview.value.selection.kind === 'unverified') {
+            issues.push(`${user} — Select both a department and an entrance year for this user.`);
+        } else {
+            changes.push({ user, preview });
+        }
+    }
+    return { issues, changes };
+}
+
+function overrideDetails(values: Partial<Profile>) {
+    return `Department: ${inlineCode(values.department ?? '<unchanged>')}\nEntrance year: ${inlineCode(
+        values.entranceYear?.toString() ?? '<unchanged>'
+    )}`;
+}
+
+function confirmation(guild: Guild, values: Partial<Profile>, changes: { user: User; preview: RolePreview }[]) {
+    const details = overrideDetails(values);
+    const { text, files } = overrideRoleChanges(guild, changes, 4096 - details.length - 2);
+    const embed = new EmbedBuilder().setColor('Orange').setTitle('Confirm override creation').setDescription(`${details}\n\n${text}`);
+    const buttons = new ActionRowBuilder<ButtonBuilder>().addComponents(
+        new ButtonBuilder().setCustomId('verifyoverrideConfirmCreate').setLabel('Create').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId('verifyoverrideConfirmBack').setLabel('Back').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId('verifyoverrideConfirmCancel').setLabel('Cancel').setStyle(ButtonStyle.Danger)
+    );
+    return { embeds: [embed], components: [buttons], files };
+}
+
+async function saveOverrides(interaction: ButtonInteraction<'cached'>, users: User[], values: Partial<Profile>, approved: RolePreview[]) {
+    await interaction.deferUpdate();
+    const { guild } = interaction;
+    const cancel = (content: string) => interaction.editReply({ content, embeds: [], components: [], attachments: [] });
+    if (!interaction.memberPermissions.has(VERIFICATION_ADMIN_PERMISSIONS)) {
+        await cancel('You no longer have permission to create overrides.');
+        return;
+    }
+    if (!isDeepStrictEqual(approved, await proposedPlans(guild, users, values))) {
+        await cancel('The members or expected roles changed. No overrides were created. Review the new preview and try again.');
+        return;
+    }
+    const created = await createOverrides(
+        { guildId: guild.id, scope: OverrideScope.GUILD },
+        users.map((user) => user.id),
+        interaction.user.id,
+        values
+    );
+    if (!created) {
+        await cancel('An override already exists or is being created for one of these users. Review the users and try again.');
+        return;
+    }
+
+    const issues: string[] = [];
+    for (const user of users) {
+        const result = await assignGuildRoles(guild, user.id, { kind: 'override' });
+        if (!result.success) issues.push(`${user} — ${describeProblem(result, users.length === 1 ? 5 : 1)}`);
+        else if (result.value.selection.kind === 'unverified')
+            issues.push(`${user} — This override no longer supplies a complete profile. Review the department and entrance year.`);
+        await Modlog.logUserAction(
+            guild,
+            interaction.user,
+            `Verification override created for ${user} by ${interaction.user}.\n${overrideDetails(values)}`
+        ).catch((error) => logger.warn(error, 'Failed to log override creation'));
+    }
+    const status = issues.length ? `Some roles could not be synced:\n${issues.join('\n')}` : 'Roles are up to date.';
+    const embed = new EmbedBuilder()
+        .setColor(issues.length ? 'Orange' : 'Green')
+        .setDescription(`Created verification overrides for ${users.join(', ')}.\n${overrideDetails(values)}\n\n${status}`);
+    await interaction.editReply({ embeds: [embed], components: [], attachments: [] });
+}
+
 function createUsersSelectMenu(targetUsers: User[]): ActionRowBuilder<UserSelectMenuBuilder> {
     return new ActionRowBuilder<UserSelectMenuBuilder>().addComponents(
         new UserSelectMenuBuilder()
@@ -194,7 +210,7 @@ function createDepartmentSelectMenu(selected?: string): ActionRowBuilder<StringS
             .setValue(dept.name)
             .setDescription(dept.description)
             .setEmoji(dept.emoji)
-            .setDefault(selected !== undefined ? selected === dept.name : false);
+            .setDefault(selected === dept.name);
     });
     if (selected !== undefined && VerificationDepartmentList.every((dept) => dept.name !== selected)) {
         departmentOptionList.splice(
@@ -258,151 +274,4 @@ function renderSelectionComponents(targetUsers: User[], selectedDept?: string, s
         createYearSelectMenu(selectedYear),
         createConfirmCancelButtons(selectedDept, selectedYear),
     ];
-}
-
-async function renderCreateOverrideConfirmationScreen(
-    interaction: ButtonInteraction,
-    creator: User,
-    targetUsers: User[],
-    newDepartment?: string,
-    newYear?: string
-) {
-    if (!interaction.inCachedGuild()) return;
-    if (!interaction.deferred) await interaction.deferUpdate();
-
-    const roleChangePrediction = await predictOverrideRoleChangesString(interaction.guild, targetUsers, newDepartment, newYear);
-
-    const embed = new EmbedBuilder().setColor('Orange').setTitle('Confirm Override Creation').setDescription(`
-        You are creating an override for user${targetUsers.length > 1 ? 's' : ''} ${targetUsers.map((user) => user.toString()).join(', ')}.
-
-        **Overridden Department:** ${inlineCode(newDepartment ?? '<not overridden>')}
-        **Overridden Year:** ${inlineCode(newYear ?? '<not overridden>')}
-
-        ${roleChangePrediction}
-
-        Previous roles assigned from verification will be automatically cleaned up.
-    `);
-
-    const confirmButton = new ButtonBuilder().setCustomId('verifyoverrideConfirmCreate').setLabel('Create').setStyle(ButtonStyle.Success);
-    const backButton = new ButtonBuilder().setCustomId('verifyoverrideConfirmBack').setLabel('Back').setStyle(ButtonStyle.Secondary);
-    const cancelButton = new ButtonBuilder().setCustomId('verifyoverrideConfirmCancel').setLabel('Cancel').setStyle(ButtonStyle.Danger);
-    const buttons = new ActionRowBuilder<ButtonBuilder>().addComponents(confirmButton, backButton, cancelButton);
-
-    const message = await interaction.editReply({ embeds: [embed], components: [buttons] });
-    await message
-        .awaitMessageComponent({ time: 1000 * 60 * 10, filter: (i) => i.user.id === creator.id })
-        .then(async (i) => {
-            if (!i.isButton()) throw new Error("verifyoverride confirmation screen received interaction that wasn't a button");
-            if (!i.inCachedGuild())
-                throw new Error('verifyoverride confirmation screen received interaction that was not in a cached guild');
-
-            await i.deferUpdate();
-            if (i.customId === 'verifyoverrideConfirmCancel') {
-                const embed = new EmbedBuilder()
-                    .setColor('Grey')
-                    .setDescription('This verification override creation was cancelled, so no changes were made.');
-                await i.editReply({ embeds: [embed], components: [] });
-            } else if (i.customId === 'verifyoverrideConfirmCreate') {
-                // create the overrides and assign the roles
-                const newOverrides = targetUsers.map((user) => {
-                    return new VerificationOverrideModel({
-                        discordId: user.id,
-                        guildId: i.guild.id,
-                        createdBy: i.user.id,
-                        department: newDepartment,
-                        o365CreatedDate: newYear !== undefined ? new Date(Number(newYear), 5) : undefined,
-                        scope: OverrideScope.GUILD,
-                    });
-                });
-
-                const created = await VerificationOverrideModel.insertMany(newOverrides);
-                for (const override of created) {
-                    const user = await i.guild.members.fetch(override.discordId).catch(() => null);
-                    if (user === null) continue;
-
-                    await Modlog.logUserAction(
-                        i.guild,
-                        i.user,
-                        `Verification override created for ${user} by ${i.user}.\n
-                    New Department: ${inlineCode(newDepartment ?? '<not overridden>')}
-                    New Start Year: ${inlineCode(newYear ?? '<not overridden>')}`
-                    );
-                }
-                for (const user of targetUsers) {
-                    const service = new RoleAssignmentService(user.id);
-                    await service.assignGuildRoles(i.guild);
-                }
-
-                await i.editReply({
-                    embeds: [
-                        new EmbedBuilder().setColor('Green')
-                            .setDescription(`Verification override(s) have been created successfully for the following users:
-                                        ${targetUsers.join(', ')}
-
-                                        New Department: ${inlineCode(newDepartment ?? '<not overridden>')}
-                                        New Start Year: ${inlineCode(newYear ?? '<not overridden>')}
-                                        
-                                        Their roles have been updated to reflect the overridden data.`),
-                    ],
-                    components: [],
-                });
-            } else if (i.customId === 'verifyoverrideConfirmBack') {
-                await handleCreateOverride(i, creator, targetUsers, newDepartment, newYear);
-            }
-        })
-        .catch(async (e) => {
-            if (e.name === 'Error [InteractionCollectorError]') {
-                const embed = new EmbedBuilder()
-                    .setColor('Grey')
-                    .setDescription('This verification override creation expired, so no changes were made.');
-
-                await interaction.editReply({ embeds: [embed], components: [] }).catch(catchUnknownMessage);
-            } else {
-                throw e;
-            }
-        });
-}
-
-async function predictOverrideRoleChangesString(
-    guild: Guild,
-    targetUsers: User[],
-    newDepartment?: string,
-    newYear?: string
-): Promise<string> {
-    const config = await GuildConfigCache.fetchConfig(guild.id);
-
-    if (newDepartment !== undefined && newYear !== undefined) {
-        // if both values are set, we know the exact roles that will be assigned regardless of the user's current state
-        const newRoles = RoleAssignmentService.getMatchingRoleData(
-            {
-                verified: true,
-                uwid: 'verifyoverride confirm screen',
-                o365CreatedDate: new Date(Number(newYear), 5),
-                department: newDepartment,
-            },
-            config,
-            true
-        );
-        return newRoles.length > 0
-            ? `This will result in the following roles being assigned: ${newRoles.map((role) => `<@&${role.id}>`).join(', ')}`
-            : 'This will result in no roles being assigned based on the current verification rules and the chosen department/year.';
-    } else if (targetUsers.length === 1) {
-        // if only one user is selected, we can predict the roles that will be assigned as we can retrieve their current state
-        const userInfo: UserRequiredForVerification = await findUserVerificationData(targetUsers[0].id);
-        if (newYear) userInfo.o365CreatedDate = new Date(Number(newYear), 5);
-        if (newDepartment) userInfo.department = newDepartment;
-        if (userInfo.department && userInfo.o365CreatedDate) userInfo.verified = true;
-
-        // then, check to see if this would be a valid partial override creation
-        if (userInfo.o365CreatedDate === undefined || userInfo.department === undefined) {
-            throw new Error('Partial override creation attempt for user with missing verification data');
-        }
-
-        const newRoles = RoleAssignmentService.getMatchingRoleData(userInfo, config, true);
-        return newRoles.length > 0
-            ? `This will result in the following roles being assigned: ${newRoles.map((role) => `<@&${role.id}>`).join(', ')}`
-            : 'This will result in no roles being assigned based on the current verification rules and the chosen department/year.';
-    } else {
-        return "The exact roles that will be assigned cannot be predicted as multiple users are selected and only one of the department or year is overridden. Thus, the roles assigned will also depend on the users' existing verification data.";
-    }
 }
