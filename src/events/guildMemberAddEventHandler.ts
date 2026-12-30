@@ -1,7 +1,6 @@
-import { GuildMember, EmbedBuilder } from 'discord.js';
+import { GuildMember, EmbedBuilder, RESTJSONErrorCodes, inlineCode } from 'discord.js';
 import Client from '#src/Client';
-import { RoleAssignmentService } from '../services/roleAssignmentService';
-import { GuildConfigCache } from '#util/guildConfigCache';
+import { assignGuildRoles } from '#services/roleAssignmentService';
 import { EventHandler } from './eventHandler';
 import { logger } from '#util/logger';
 
@@ -16,73 +15,28 @@ export class GuildMemberAddEventHandler implements EventHandler {
     async execute(member: GuildMember): Promise<void> {
         logger.info({ event: { name: this.eventName }, guild: { id: member.guild.id }, member: { id: member.id } });
 
-        const roleAssignmentService = new RoleAssignmentService(member.id);
-        const roleAssignmentResult = await roleAssignmentService.assignGuildRoles(member.guild);
+        const result = await assignGuildRoles(member.guild, member.id);
+        if (!result.success || result.value.selection.kind === 'unverified') return;
 
-        if (roleAssignmentResult.success && roleAssignmentResult.value.isVerified) {
-            const { assignedRoles } = roleAssignmentResult.value;
+        const { desired } = result.value;
+        // Guild role mentions do not resolve in a direct message.
+        const names = desired.slice(0, 15).map((id) => inlineCode(member.guild.roles.cache.get(id)?.name ?? id));
+        const extra = desired.length > names.length ? ` and ${desired.length - names.length} more` : '';
+        const description = desired.length
+            ? `Your verification roles are up to date: ${names.join(', ')}${extra}.`
+            : 'No verification rule in this server matches your profile. Contact a server admin if you expected to receive a role.';
+        const embed = new EmbedBuilder()
+            .setTitle(`Welcome to ${member.guild.name}!`)
+            .setColor(desired.length ? 'Green' : 'Blue')
+            .setDescription(description);
 
-            if (assignedRoles.length > 0) {
-                await member
-                    .send({
-                        embeds: [
-                            new EmbedBuilder()
-                                .setTitle(`Welcome to ${member.guild.name}!`)
-                                .setColor('Green')
-                                .setDescription(
-                                    `Since you've verified with the bot in the past, you've been automatically verified and have received the ${assignedRoles
-                                        .map((role) => `\`${role.name}\``)
-                                        .join(', ')} role(s).`
-                                ),
-                        ],
-                    })
-                    .catch((e) => {
-                        if (e.message === 'Cannot send messages to this user') {
-                            logger.info({
-                                event: { name: this.eventName },
-                                guild: { id: member.guild.id },
-                                member: { id: member.id },
-                                message: 'User has DMs closed, skipping sending verification message',
-                            });
-                        } else {
-                            logger.error({
-                                event: { name: this.eventName },
-                                guild: { id: member.guild.id },
-                                member: { id: member.id },
-                                error: e,
-                            });
-                        }
-                    });
-            } else if ((await GuildConfigCache.fetchConfig(member.guild.id)).enableVerification) {
-                await member
-                    .send({
-                        embeds: [
-                            new EmbedBuilder()
-                                .setTitle(`Welcome to ${member.guild.name}!`)
-                                .setColor('Blue')
-                                .setDescription(
-                                    "Since you've verified with the bot in the past, you've been automatically verified. However, the server has configured the bot to not assign any roles to you for various reasons (most likely due to only wanting to verify certain groups of people). If you think this is a mistake, please message a server admin."
-                                ),
-                        ],
-                    })
-                    .catch((e) => {
-                        if (e.message === 'Cannot send messages to this user') {
-                            logger.info({
-                                event: { name: this.eventName },
-                                guild: { id: member.guild.id },
-                                member: { id: member.id },
-                                message: 'User has DMs closed, skipping sending verification message',
-                            });
-                        } else {
-                            logger.error({
-                                event: { name: this.eventName },
-                                guild: { id: member.guild.id },
-                                member: { id: member.id },
-                                error: e,
-                            });
-                        }
-                    });
+        await member.send({ embeds: [embed] }).catch((error) => {
+            const context = { event: { name: this.eventName }, guild: { id: member.guild.id }, member: { id: member.id } };
+            if (error.code === RESTJSONErrorCodes.CannotSendMessagesToThisUser) {
+                logger.info(context, 'Skipping welcome message because DMs are closed');
+            } else {
+                logger.error({ ...context, error });
             }
-        }
+        });
     }
 }

@@ -1,3 +1,4 @@
+import { VERIFICATION_ADMIN_PERMISSIONS } from '#util/constants';
 import {
     ChatInputCommandInteraction,
     ActionRowBuilder,
@@ -9,24 +10,19 @@ import {
     ButtonInteraction,
     Guild,
 } from 'discord.js';
-import { GuildConfigCache } from '#util/guildConfigCache';
-import { RoleAssignmentService } from '#services/roleAssignmentService';
-import { findUserVerificationData } from '#models/user.model';
-import VerificationOverrideModel, { VerificationOverride, OverrideScope } from '#models/verificationOverride.model';
+import { assignGuildRoles, previewGuildRoles, RolePreview } from '#services/roleAssignmentService';
+import { describeProblem, overrideRoleChanges, roleMentions } from '#util/roleMessages';
+import { VerificationOverride, OverrideScope } from '#models/verificationOverride.model';
+import { deleteOverride, findActiveOverride } from '#services/verificationOverrides';
+import { isDeepStrictEqual } from 'util';
 import { Modlog } from '#util/modlog';
 import { logger } from '#util/logger';
-import { Document } from 'mongoose';
-import { catchUnknownMessage } from '#util/message';
+import { HydratedDocument } from 'mongoose';
+import { catchUnknownMessage, waitForButton } from '#util/message';
 
 export async function handleDeleteOverride(interaction: ChatInputCommandInteraction, targetUser: User, guild: Guild): Promise<void> {
     try {
-        // fetch only GUILD scoped overrides as global overrides are managed separately
-        const override = await VerificationOverrideModel.findOne({
-            discordId: targetUser.id,
-            guildId: guild.id,
-            scope: OverrideScope.GUILD,
-            deleted: { $exists: false },
-        });
+        const override = await findActiveOverride({ scope: OverrideScope.GUILD, guildId: guild.id }, targetUser.id);
 
         // exit early if no override exists to delete
         if (!override) {
@@ -65,13 +61,17 @@ export async function renderDeleteConfirmationScreen(
     interaction: ChatInputCommandInteraction | ButtonInteraction,
     targetUser: User,
     guild: Guild,
-    override: VerificationOverride & Document
+    override: HydratedDocument<VerificationOverride>
 ): Promise<void> {
     try {
-        if (!interaction.deferred) await interaction.deferReply();
+        const change = { kind: 'delete', id: override._id.toString() } as const;
+        const preview = await previewGuildRoles(guild, targetUser.id, change);
+        if (!preview.success && preview.error === 'lookup-failed') {
+            await interaction.editReply({ content: describeProblem(preview), embeds: [], components: [], attachments: [] });
+            return;
+        }
 
-        const roleChangePrediction = await predictRoleChangesAfterDeletion(guild, targetUser, override);
-
+        const { text, files } = overrideRoleChanges(guild, [{ preview }], 1024);
         const embed = new EmbedBuilder()
             .setColor('Orange')
             .setTitle('Confirm Override Deletion')
@@ -83,13 +83,13 @@ export async function renderDeleteConfirmationScreen(
                 {
                     name: 'Current Override',
                     value: `Department: ${inlineCode(override.department ?? '<not overridden>')}\nEntrance Year: ${inlineCode(
-                        override.o365CreatedDate?.getFullYear().toString() ?? '<not overridden>'
+                        override.o365CreatedDate?.getUTCFullYear().toString() ?? '<not overridden>'
                     )}`,
                     inline: false,
                 },
                 {
                     name: 'Role Changes After Deletion',
-                    value: roleChangePrediction,
+                    value: text,
                     inline: false,
                 }
             );
@@ -106,208 +106,75 @@ export async function renderDeleteConfirmationScreen(
 
         const buttons = new ActionRowBuilder<ButtonBuilder>().addComponents(confirmButton, cancelButton);
 
-        const message = await interaction.editReply({ embeds: [embed], components: [buttons] });
+        const message = await interaction.editReply({ embeds: [embed], components: [buttons], files });
 
-        await message
-            .awaitMessageComponent({ time: 1000 * 60 * 10, filter: (i) => i.user.id === interaction.user.id })
-            .then(async (i) => {
-                if (!i.isButton()) return;
-
-                await i.deferUpdate();
-
-                if (i.customId === `verifyoverrideDeleteConfirm_${targetUser.id}`) {
-                    await performOverrideDeletion(i, targetUser, guild, override);
-                } else if (i.customId === `verifyoverrideDeleteCancel_${targetUser.id}`) {
-                    const cancelEmbed = new EmbedBuilder()
-                        .setColor('Grey')
-                        .setDescription('Override deletion was cancelled. No changes were made.');
-
-                    await i.editReply({ embeds: [cancelEmbed], components: [] });
-                }
-            })
-            .catch(async (e) => {
-                if (e.name === 'Error [InteractionCollectorError]') {
-                    const timeoutEmbed = new EmbedBuilder()
-                        .setColor('Grey')
-                        .setDescription('Override deletion timed out. No changes were made.');
-
-                    await interaction.editReply({ embeds: [timeoutEmbed], components: [] }).catch(catchUnknownMessage);
-                } else {
-                    throw e;
-                }
-            });
+        const choice = await waitForButton(message, interaction.user.id, 10);
+        if (!choice) {
+            await interaction
+                .editReply({ content: 'Override deletion expired. No changes were made.', embeds: [], components: [], attachments: [] })
+                .catch(catchUnknownMessage);
+            return;
+        }
+        await choice.deferUpdate();
+        const cancel = (content: string) => choice.editReply({ content, embeds: [], components: [], attachments: [] });
+        if (choice.customId !== `verifyoverrideDeleteConfirm_${targetUser.id}`) {
+            await cancel('Override deletion cancelled. No changes were made.');
+            return;
+        }
+        if (!choice.memberPermissions?.has(VERIFICATION_ADMIN_PERMISSIONS)) {
+            await cancel('You no longer have permission to delete overrides.');
+            return;
+        }
+        if (!isDeepStrictEqual(preview, await previewGuildRoles(guild, targetUser.id, change))) {
+            await cancel('The expected roles changed. Review the new preview before deleting this override.');
+            return;
+        }
+        if (!(await deleteOverride(override, choice.user.id))) {
+            await cancel('This override has already been deleted.');
+            return;
+        }
+        // An override can be revoked even for a member who left the server.
+        // Only sync immediately when the moderator reviewed a valid role plan.
+        const result = preview.success ? await assignGuildRoles(guild, targetUser.id, { kind: 'override' }) : preview;
+        await reportDeletion(choice, targetUser, guild, override, result);
     } catch (error) {
         logger.error(error, 'Error in renderDeleteConfirmationScreen');
 
         await interaction.editReply({
             embeds: [new EmbedBuilder().setColor('Red').setDescription('An unexpected error occurred. Please try again later.')],
             components: [],
+            attachments: [],
         });
     }
 }
 
-/**
- * Function to predict what roles will be changed after deletion of a verification override.
- * This is done by simulating the role assignment process with the current override removed.
- * At this time, this function assumes the override being deleted is a GUILD override and
- * does not support predicting GLOBAL override deletion changes.
- *
- * @param guild The guild to predict role changes for
- * @param targetUser The user to predict role changes for
- * @param override The GUILD override to be deleted
- * @returns A string describing the role changes that will occur after override deletion
- */
-async function predictRoleChangesAfterDeletion(guild: Guild, targetUser: User, override: VerificationOverride): Promise<string> {
-    try {
-        const guildConfig = await GuildConfigCache.fetchConfig(guild.id);
-
-        if (!guildConfig || !guildConfig.verificationRules) {
-            return 'No roles will change as verification is not configured and enabled for this server.';
-        }
-
-        // fetch base user verification data (only applying global overrides) to determine future roles
-        const baseUser = await findUserVerificationData(targetUser.id);
-
-        // fetch current user verification data to determine current roles
-        const syntheticUserWithOverride = { ...baseUser };
-        if (override.department) syntheticUserWithOverride.department = override.department;
-        if (override.o365CreatedDate) syntheticUserWithOverride.o365CreatedDate = override.o365CreatedDate;
-        if (syntheticUserWithOverride.department && syntheticUserWithOverride.o365CreatedDate) {
-            syntheticUserWithOverride.verified = true;
-        }
-
-        const currentRoles = RoleAssignmentService.getMatchingRoleData(syntheticUserWithOverride, guildConfig, true);
-        const futureRoles = RoleAssignmentService.getMatchingRoleData(baseUser, guildConfig, false);
-
-        const currentRoleIds = new Set(currentRoles.map((role) => role.id));
-        const futureRoleIds = new Set(futureRoles.map((role) => role.id));
-
-        const rolesToRemove = currentRoles.filter((role) => !futureRoleIds.has(role.id));
-        const rolesToAdd = futureRoles.filter((role) => !currentRoleIds.has(role.id));
-
-        if (rolesToRemove.length === 0 && rolesToAdd.length === 0) {
-            return 'No role changes will occur.';
-        }
-
-        let changeDescription = `Roles to be added: ${
-            rolesToAdd.length > 0 ? rolesToAdd.map((role) => `<@&${role.id}>`).join(', ') : '*None*'
-        }\n Roles to be removed: ${rolesToRemove.length > 0 ? rolesToRemove.map((role) => `<@&${role.id}>`).join(', ') : '*None*'}\n`;
-
-        // Special case: if user has no normal verification data
-        if (!baseUser || !baseUser.verified || !baseUser.department || !baseUser.o365CreatedDate) {
-            if (currentRoles.length > 0) {
-                changeDescription +=
-                    '\n‼️ **Note:** This user is unverified. Thus, all verification roles will be removed after the override is deleted.';
-            }
-        }
-
-        return changeDescription.trim();
-    } catch (error) {
-        logger.error(error, 'Error predicting role changes after deletion');
-        return 'Unable to predict role changes due to an error.';
-    }
-}
-
-async function performOverrideDeletion(
+async function reportDeletion(
     interaction: ButtonInteraction,
     targetUser: User,
     guild: Guild,
-    override: VerificationOverride & Document
+    override: HydratedDocument<VerificationOverride>,
+    result: RolePreview
 ): Promise<void> {
-    try {
-        // perform soft deletion by setting deleted timestamp and deletedBy
-        await override.updateOne({
-            deleted: new Date(),
-            deletedBy: interaction.user.id,
-        });
-
-        // update user roles based on normal verification
-        const member = await guild.members.fetch(targetUser.id).catch(() => null);
-        let roleUpdateResult = null;
-
-        if (member) {
-            const roleService = new RoleAssignmentService(targetUser.id);
-            roleUpdateResult = await roleService.assignGuildRoles(guild, {
-                log: false,
-                oldDepartment: override.department,
-                oldYear: override.o365CreatedDate?.getFullYear(),
-                returnMissing: false, // show all roles in this view, rather than just the newly assigned ones
-            });
-        }
-
-        await Modlog.logUserAction(
-            guild,
-            interaction.user,
-            `Verification override deleted for ${targetUser} by ${interaction.user}.\n\n` +
-                `**Removed Override:**\n` +
-                `Department: ${inlineCode(override.department ?? '<not overridden>')}\n` +
-                `Entrance Year: ${inlineCode(override.o365CreatedDate?.getFullYear().toString() ?? '<not overridden>')}\n\n` +
-                `${
-                    member
-                        ? 'User roles have been updated to reflect normal verification data.'
-                        : 'User is not in guild - roles will be updated if they rejoin.'
-                }`,
-            'Orange'
-        );
-
-        const successEmbed = new EmbedBuilder()
-            .setColor('Green')
-            .setTitle('Override Deleted Successfully')
-            .setThumbnail(targetUser.displayAvatarURL())
-            .setDescription(`The verification override for ${targetUser} has been deleted.`)
-            .addFields({
-                name: 'Deleted Override',
-                value: `Department: ${inlineCode(override.department ?? '<not overridden>')}\nEntrance Year: ${inlineCode(
-                    override.o365CreatedDate?.getFullYear().toString() ?? '<not overridden>'
-                )}`,
-                inline: false,
-            });
-
-        if (member && roleUpdateResult?.success && roleUpdateResult.value.isVerified) {
-            const assignedRoles = roleUpdateResult.value.assignedRoles;
-            successEmbed.addFields({
-                name: 'Role Updates',
-                value:
-                    assignedRoles.length > 0
-                        ? `Assigned roles from normal verification: ${assignedRoles.map((role) => `<@&${role.id}>`).join(', ')}`
-                        : 'No roles assigned from normal verification.',
-                inline: false,
-            });
-        } else if (member && roleUpdateResult?.success && !roleUpdateResult.value.isVerified) {
-            const assignedRoles = roleUpdateResult.value.assignedRoles;
-            successEmbed.addFields({
-                name: 'Role Updates',
-                value:
-                    assignedRoles.length > 0
-                        ? `Assigned unverified roles: ${assignedRoles.map((role) => `<@&${role.id}>`).join(', ')}`
-                        : 'Roles assigned from the override have been removed.',
-                inline: false,
-            });
-        } else if (!member) {
-            successEmbed.addFields({
-                name: 'Role Updates',
-                value: 'User is not currently in the guild. Roles will be updated if they rejoin.',
-                inline: false,
-            });
-        } else if (roleUpdateResult && !roleUpdateResult.success) {
-            successEmbed.addFields({
-                name: 'Role Updates',
-                value: `⚠️ Override was deleted but role update failed due to an unexpected error.`,
-                inline: false,
-            });
-
-            logger.warn('performOverrideDeletion deleted override but role update failed with error: ' + roleUpdateResult.error);
-        }
-
-        await interaction.editReply({ embeds: [successEmbed], components: [] });
-    } catch (error) {
-        logger.error(error, 'Error in performOverrideDeletion');
-
-        await interaction.editReply({
-            embeds: [
-                new EmbedBuilder().setColor('Red').setDescription('An error occurred while deleting the override. Please try again later.'),
-            ],
-            components: [],
-        });
+    let status = result.success ? `Current verification roles: ${roleMentions(result.value.desired) || 'none'}.` : describeProblem(result);
+    // Once the override is gone this member may no longer be eligible for bulk sync.
+    if (!result.success && result.error !== 'not-a-member' && result.error !== 'bot') {
+        status += ' Check this member’s roles manually.';
     }
+    const details = `Department: ${inlineCode(override.department ?? '<not overridden>')}\nEntrance year: ${inlineCode(
+        override.o365CreatedDate?.getUTCFullYear().toString() ?? '<not overridden>'
+    )}`;
+    await Modlog.logUserAction(
+        guild,
+        interaction.user,
+        `Verification override deleted for ${targetUser} by ${interaction.user}.\n${details}\n${status}`,
+        'Orange'
+    ).catch((error) => logger.warn(error, 'Failed to log override deletion'));
+
+    const embed = new EmbedBuilder()
+        .setColor(result.success ? 'Green' : 'Orange')
+        .setTitle('Override deleted')
+        .setThumbnail(targetUser.displayAvatarURL())
+        .setDescription(`The verification override for ${targetUser} has been deleted.`)
+        .addFields({ name: 'Deleted override', value: details }, { name: 'Role update', value: status });
+    await interaction.editReply({ embeds: [embed], components: [], attachments: [] });
 }

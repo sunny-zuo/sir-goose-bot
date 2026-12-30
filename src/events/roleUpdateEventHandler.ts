@@ -1,3 +1,4 @@
+import { configuredRoles } from '#src/verification/roles';
 import { EventHandler } from './eventHandler';
 import Client from '#src/Client';
 import { ComponentType, ActionRowBuilder, ButtonBuilder, Role, ButtonStyle, inlineCode } from 'discord.js';
@@ -32,23 +33,9 @@ export class RoleUpdateEventHandler implements EventHandler {
         const config = await GuildConfigModel.findOne({ guildId: guild.id });
         if (!config || !config.enableVerification) return;
 
-        let didRulesUpdate = false;
-        for (const rule of config.verificationRules?.rules ?? []) {
-            for (const role of rule.roles) {
-                if (role.id === oldRole.id) {
-                    role.name = newRole.name;
-                    didRulesUpdate = true;
-                }
-            }
-        }
-        for (const role of config.verificationRules?.unverified?.roles ?? []) {
-            if (role.id === oldRole.id) {
-                role.name = newRole.name;
-                didRulesUpdate = true;
-            }
-        }
-
-        if (didRulesUpdate) {
+        const matches = configuredRoles(config.verificationRules).filter((role) => role.id === oldRole.id);
+        if (matches.length) {
+            for (const role of matches) role.name = newRole.name;
             logger.info(
                 {
                     event: { name: this.eventName },

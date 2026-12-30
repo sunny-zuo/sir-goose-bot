@@ -1,3 +1,4 @@
+import { configuredRoles } from '#src/verification/roles';
 import { EventHandler } from './eventHandler';
 import Client from '#src/Client';
 import { ActionRowBuilder, ButtonBuilder, ComponentType, Role } from 'discord.js';
@@ -28,19 +29,7 @@ export class RoleDeleteEventHandler implements EventHandler {
         const config = await GuildConfigCache.fetchConfig(guild.id);
         if (!config || !config.enableVerification) return;
 
-        // see if the deleted role's id exists in either regular rules or unverified config
-        let doesRoleNameMatch = false;
-        for (const rule of config.verificationRules?.rules ?? []) {
-            if (!doesRoleNameMatch) {
-                doesRoleNameMatch = rule.roles.some((role) => role.id === deletedRole.id);
-            }
-        }
-        if (config.verificationRules?.unverified?.roles.some((role) => role.id === deletedRole.id)) {
-            doesRoleNameMatch = true;
-        }
-
-        // notify the modlog channel if a match exists
-        if (doesRoleNameMatch) {
+        if (configuredRoles(config.verificationRules).some((role) => role.id === deletedRole.id)) {
             logger.info(
                 {
                     event: { name: this.eventName },

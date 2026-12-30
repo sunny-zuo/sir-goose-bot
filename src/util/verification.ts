@@ -6,20 +6,18 @@ import {
     ButtonBuilder,
     EmbedBuilder,
     MessageReplyOptions,
-    Role,
     User,
     ButtonStyle,
+    inlineCode,
     ChatInputCommandInteraction,
-    Collection,
-    Snowflake,
 } from 'discord.js';
 import UserModel from '#models/user.model';
 import Client from '#src/Client';
-import { RoleAssignmentService } from '../services/roleAssignmentService';
+import { assignAllRoles, assignGuildRoles } from '#services/roleAssignmentService';
+import { verifiedProfile } from '#services/verificationIdentity';
+import { describeProblem, memberSyncSummary, roleMentions } from './roleMessages';
 import { Modlog } from './modlog';
-import { VerificationRuleImportV2, VerificationRules, VerificationImportV2, VerificationRule } from '#types/Verification';
-import { Result } from '#types/index';
-import { parseRoles } from './verificationRoles';
+import { logger } from '#util/logger';
 
 export function getVerificationResponse(user: User, isReverify = false): InteractionReplyOptions & MessageReplyOptions {
     if (!process.env.AES_PASSPHRASE || !process.env.SERVER_URI) {
@@ -45,183 +43,84 @@ export function getVerificationResponse(user: User, isReverify = false): Interac
     return { embeds: [embed], components: [button] };
 }
 
-export async function sendVerificationReplies(
-    client: Client,
-    interaction: ChatInputCommandInteraction | ButtonInteraction,
-    discordUser: User
-): Promise<void> {
-    const user = await UserModel.findOne({ discordId: discordUser.id });
-
-    if (user?.verified && user?.department && user?.o365CreatedDate) {
-        const service = new RoleAssignmentService(discordUser.id);
-        let assignedRoles: Role[] = [];
-        if (interaction.guild) {
-            const roleAssign = await service.assignGuildRoles(interaction.guild, { log: true, returnMissing: false });
-            if (roleAssign.success) {
-                ({ assignedRoles } = roleAssign.value);
-            } else if (roleAssign.error === 'User is banned') {
-                const embed = new EmbedBuilder()
-                    .setTitle('Banned')
-                    .setDescription(
-                        `You are banned from this server, and thus cannot receive any roles. Please message a server admin if you think this is a mistake or wish to appeal your ban.`
-                    )
-                    .setColor('Red')
-                    .setTimestamp();
-
-                await interaction.editReply({ embeds: [embed] });
-                return;
-            }
+export async function sendVerificationReplies(client: Client, interaction: ChatInputCommandInteraction | ButtonInteraction): Promise<void> {
+    const discordUser = interaction.user;
+    const embed = new EmbedBuilder().setColor('Green').setTimestamp();
+    if (interaction.guild) {
+        const result = await assignGuildRoles(interaction.guild, discordUser.id, { kind: 'verify' });
+        if (!result.success) {
+            if (result.error === 'incomplete-profile') return sendVerificationLink(interaction);
+            const retry =
+                result.error === 'update-failed' || result.error === 'partial-update'
+                    ? ' Ask an admin to check **Manage Roles** and move the Sir Goose role above it, then try again.'
+                    : '';
+            embed
+                .setTitle('Could not sync roles')
+                .setColor('Orange')
+                .setDescription(describeProblem(result) + retry);
+        } else if (!result.value.desired.length) {
+            embed
+                .setTitle('No matching roles')
+                .setColor('Blue')
+                .setDescription(
+                    'No verification rule in this server matches your profile. Ask a server admin if you expected to receive a role.'
+                );
         } else {
-            await service.assignAllRoles(client);
+            embed.setTitle('Roles up to date').setDescription(`Your verification roles are ${roleMentions(result.value.desired)}.`);
         }
+    } else {
+        const user = await UserModel.findOne({ discordId: discordUser.id }).lean();
+        if (!verifiedProfile(user)) return sendVerificationLink(interaction);
+        const checking = new EmbedBuilder()
+            .setColor('Blue')
+            .setTitle('Waterloo account linked')
+            .setDescription('Checking your roles across servers…');
+        await interaction.editReply({ embeds: [checking] });
+        embed.setTitle('Waterloo account linked');
+        try {
+            const summary = await assignAllRoles(client, discordUser.id);
+            if (summary.failed || summary.blocked) embed.setColor('Orange');
+            embed.setDescription(memberSyncSummary(summary));
+        } catch (error) {
+            logger.error(error, 'Could not sync verification roles from a direct message');
+            embed.setColor('Orange').setDescription('I couldn’t check your roles. Try `/verify` again in a few minutes.');
+        }
+    }
+    await interaction.editReply({ embeds: [embed] });
+}
 
-        const assignmentResult =
-            assignedRoles.length > 0
-                ? `You have received the ${assignedRoles.map((role) => `\`${role.name}\``).join(', ')} role(s).`
-                : 'However, the server has configured the bot to not assign any roles to you (most likely due to only wanting to verify certain groups of people). If you think this is a mistake, please message a server admin.';
+export async function sendVerificationLink(interaction: ChatInputCommandInteraction | ButtonInteraction, isReverify = false) {
+    const discordUser = interaction.user;
+    const verifyReply = getVerificationResponse(discordUser, isReverify);
+    await UserModel.updateOne(
+        { discordId: discordUser.id },
+        {
+            $set: { verifyRequestedAt: new Date(), verifyRequestedServerId: interaction.guild?.id ?? '-1' },
+            $setOnInsert: { verified: false },
+        },
+        { upsert: true }
+    );
 
+    if (!interaction.guild) {
+        await interaction.editReply(verifyReply);
+        return;
+    }
+    try {
+        await discordUser.send(verifyReply);
+    } catch {
         const embed = new EmbedBuilder()
-            .setTitle('Verified Successfully')
-            .setDescription(`You've been sucessfully verified! ${assignmentResult}`)
-            .setColor('Green')
-            .setTimestamp();
-
+            .setTitle('Unable to send verification link')
+            .setColor('Red')
+            .setDescription(`Please DM me with ${inlineCode(isReverify ? '/reverify' : '/verify')} to request a link.`);
         await interaction.editReply({ embeds: [embed] });
         return;
-    } else {
-        if (user) {
-            user.verifyRequestedAt = new Date();
-            user.verifyRequestedServerId = interaction.guild?.id ?? '-1';
-            await user.save();
-        } else {
-            await UserModel.create({
-                discordId: discordUser.id,
-                verified: false,
-                verifyRequestedAt: new Date(),
-                verifyRequestedServerId: interaction.guild?.id ?? '-1',
-            });
-        }
-
-        await safeSendVerificationEmbed(interaction, discordUser);
     }
-}
-
-type SafeSendVerificationEmbedOptions = { isReverify?: boolean };
-
-export async function safeSendVerificationEmbed(
-    interaction: ChatInputCommandInteraction | ButtonInteraction,
-    discordUser: User,
-    options: SafeSendVerificationEmbedOptions = {}
-) {
-    const verifyReply = getVerificationResponse(discordUser, options.isReverify);
-
-    try {
-        if (interaction.guild) {
-            await discordUser.send(verifyReply);
-
-            const embed = new EmbedBuilder()
-                .setTitle('Verification Link Sent')
-                .setDescription("We've sent you a verification link via direct message. Please check your DMs!")
-                .setColor('Blue')
-                .setTimestamp();
-
-            await interaction.editReply({ embeds: [embed] });
-
-            await Modlog.logUserAction(interaction.guild, discordUser, `${discordUser} requested a verification link.`, 'Blue');
-        } else {
-            await interaction.editReply(verifyReply);
-        }
-    } catch (err) {
-        const embed = new EmbedBuilder()
-            .setTitle('Unable to Send Verification Link')
-            .setDescription(
-                'We were unable to DM you a verification link. Please temporarily [change your privacy settings](https://support.discord.com/hc/en-us/articles/217916488-Blocking-Privacy-Settings) to allow direct messages from server members in order to verify, or DM me with the `/verify` command directly.'
-            )
-            .setColor('Red')
-            .setTimestamp();
-
-        await interaction.editReply({ embeds: [embed] });
-    }
-}
-
-export function serializeVerificationRules(verificationRules: VerificationRules | undefined): string {
-    if (!verificationRules) {
-        return '';
-    }
-
-    const serializedRules: VerificationRuleImportV2[] = [];
-
-    for (const rule of verificationRules.rules) {
-        const serializedRule: VerificationRuleImportV2 = {
-            roles: rule.roles.map((role) => role.name),
-            department: rule.department,
-            match: rule.matchType,
-            yearMatch: rule.yearMatch,
-            year: rule.year,
-        };
-
-        serializedRules.push(serializedRule);
-    }
-
-    const exportData: VerificationImportV2 = { v: 2, rules: serializedRules };
-
-    // include unverified roles if they exist
-    if (verificationRules.unverified?.roles && verificationRules.unverified.roles.length > 0) {
-        exportData.unverified = {
-            roles: verificationRules.unverified.roles.map((role) => role.name),
-        };
-    }
-
-    return JSON.stringify(exportData);
-}
-
-/**
- * Parse an imported rule into a VerificationRule object
- * @param rule the raw, imported rule to parse
- * @returns the parsed rule if successful, otherwise a user readable error message
- */
-export function parseRule(
-    importedRule: VerificationRuleImportV2,
-    guildRoles: Collection<Snowflake, Role>
-): Result<VerificationRule, string> {
-    const copyPasteNote = 'Please ensure you are copy and pasting correctly from the [rule creation tool](https://sebot.sunnyzuo.com/).';
-
-    if (!importedRule.roles || importedRule.roles.length === 0) {
-        return { success: false, error: `No roles to be assigned are specified for this rule. ${copyPasteNote}` };
-    } else if (!importedRule.department) {
-        return { success: false, error: `The department to match with is missing from this rule. ${copyPasteNote}` };
-    } else if (!importedRule.match || !['anything', 'exact', 'begins', 'contains'].includes(importedRule.match)) {
-        return { success: false, error: `The specified department match type is invalid. ${copyPasteNote}` };
-    } else if (!importedRule.yearMatch || !['all', 'equal', 'upper', 'lower'].includes(importedRule.yearMatch)) {
-        return { success: false, error: `The specified year match type is invalid. ${copyPasteNote}` };
-    }
-
-    const roleParseResult = parseRoles(importedRule.roles, guildRoles);
-    if (!roleParseResult.success) return roleParseResult;
-
-    const parsedRule: VerificationRule = {
-        roles: roleParseResult.value,
-        department: String(importedRule.department),
-        matchType: String(importedRule.match),
-        yearMatch: String(importedRule.yearMatch),
-    };
-
-    if (importedRule.yearMatch !== 'all') {
-        const numYear = Number(importedRule.year);
-        if (isNaN(numYear)) {
-            return {
-                success: false,
-                error: `The specified year to match is not a valid number. ${copyPasteNote}`,
-            };
-        } else if (!Number.isInteger(numYear)) {
-            return {
-                success: false,
-                error: `The specified year to match is not an integer. ${copyPasteNote}`,
-            };
-        } else {
-            parsedRule.year = numYear;
-        }
-    }
-
-    return { success: true, value: parsedRule };
+    const embed = new EmbedBuilder()
+        .setTitle('Verification link sent')
+        .setColor('Blue')
+        .setDescription("I've sent you a verification link. Please check your DMs!");
+    await interaction.editReply({ embeds: [embed] });
+    await Modlog.logUserAction(interaction.guild, discordUser, `${discordUser} requested a verification link.`, 'Blue').catch((error) =>
+        logger.warn(error, 'Could not log verification request')
+    );
 }

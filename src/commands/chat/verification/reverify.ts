@@ -2,8 +2,7 @@ import { ChatInputCommandInteraction, EmbedBuilder } from 'discord.js';
 import Client from '#src/Client';
 import { ChatCommand } from '../ChatCommand';
 import { GuildConfigCache } from '#util/guildConfigCache';
-import { safeSendVerificationEmbed, sendVerificationReplies } from '#util/verification';
-import UserModel from '#models/user.model';
+import { sendVerificationLink } from '#util/verification';
 
 export class ReVerify extends ChatCommand {
     constructor(client: Client) {
@@ -27,12 +26,6 @@ export class ReVerify extends ChatCommand {
             return;
         }
 
-        const user = await UserModel.findOne({ discordId: interaction.user.id });
-
-        if (!user || !user.verified) {
-            await sendVerificationReplies(this.client, interaction, interaction.user);
-        } else {
-            await safeSendVerificationEmbed(interaction, interaction.user, { isReverify: true });
-        }
+        await sendVerificationLink(interaction, true);
     }
 }

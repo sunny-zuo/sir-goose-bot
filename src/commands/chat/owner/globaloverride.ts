@@ -8,15 +8,18 @@ import {
     ActionRowBuilder,
     ButtonBuilder,
     ButtonStyle,
-    MessageComponentInteraction,
 } from 'discord.js';
 import Client from '#src/Client';
 import { ChatCommand } from '../ChatCommand';
-import VerificationOverrideModel, { OverrideScope } from '#models/verificationOverride.model';
+import { OverrideScope } from '#models/verificationOverride.model';
+import { createOverrides, deleteOverride, findActiveOverride } from '#services/verificationOverrides';
 import UserModel from '#models/user.model';
 import { logger } from '#util/logger';
 import { VerificationDepartmentList } from '#types/Verification';
-import { RoleAssignmentService } from '#services/roleAssignmentService';
+import { assignAllRoles } from '#services/roleAssignmentService';
+import { verifiedProfile } from '#services/verificationIdentity';
+import { waitForButton } from '#util/message';
+import { syncSummary } from '#util/roleMessages';
 
 export class GlobalOverride extends ChatCommand {
     private static options: ApplicationCommandOption[] = [
@@ -33,6 +36,7 @@ export class GlobalOverride extends ChatCommand {
                 },
                 {
                     name: 'department',
+                    maxLength: 100,
                     description: 'The department to set',
                     type: ApplicationCommandOptionType.String,
                     required: false,
@@ -42,7 +46,7 @@ export class GlobalOverride extends ChatCommand {
                     description: 'The entrance year to set',
                     type: ApplicationCommandOptionType.Number,
                     minValue: 2000,
-                    maxValue: new Date().getFullYear() + 3,
+                    maxValue: new Date().getUTCFullYear() + 3,
                     required: false,
                 },
             ],
@@ -92,7 +96,7 @@ export class GlobalOverride extends ChatCommand {
         interaction: ChatInputCommandInteraction,
         args: Omit<CommandInteractionOptionResolver, 'getMessage' | 'getFocused'>
     ): Promise<void> {
-        await interaction.deferReply();
+        await interaction.deferReply({ ephemeral: true });
 
         const subcommand = args.getSubcommand();
         try {
@@ -126,9 +130,17 @@ export class GlobalOverride extends ChatCommand {
         args: Omit<CommandInteractionOptionResolver, 'getMessage' | 'getFocused'>
     ): Promise<void> {
         const userId = args.getString('user', true);
-        const department = args.getString('department') ?? undefined;
+        const department = args.getString('department')?.trim() || undefined;
         const entranceYear = args.getNumber('entranceyear');
 
+        if (department && department.length > 100) {
+            await interaction.editReply('Department names must be 100 characters or fewer.');
+            return;
+        }
+        if (entranceYear !== null && !Number.isInteger(entranceYear)) {
+            await interaction.editReply('Please enter a whole entrance year.');
+            return;
+        }
         if (!department && !entranceYear) {
             await interaction.editReply({
                 embeds: [new EmbedBuilder().setColor('Red').setDescription('You must provide at least a department or entrance year.')],
@@ -137,11 +149,7 @@ export class GlobalOverride extends ChatCommand {
         }
 
         // Check for existing global override
-        const existing = await VerificationOverrideModel.findOne({
-            discordId: userId,
-            scope: OverrideScope.GLOBAL,
-            deleted: { $exists: false },
-        });
+        const existing = await findActiveOverride({ scope: OverrideScope.GLOBAL }, userId);
 
         if (existing) {
             await interaction.editReply({
@@ -151,7 +159,7 @@ export class GlobalOverride extends ChatCommand {
                         .setDescription(
                             `A global override already exists for user ${inlineCode(userId)}.\n` +
                                 `Department: ${inlineCode(existing.department ?? '<not set>')}\n` +
-                                `Year: ${inlineCode(existing.o365CreatedDate?.getFullYear().toString() ?? '<not set>')}\n\n` +
+                                `Year: ${inlineCode(existing.o365CreatedDate?.getUTCFullYear().toString() ?? '<not set>')}\n\n` +
                                 `Delete the existing override first if you want to create a new one.`
                         ),
                 ],
@@ -160,7 +168,7 @@ export class GlobalOverride extends ChatCommand {
         }
 
         // Query the user's actual verification data
-        const user = await UserModel.findOne({ discordId: userId }).lean();
+        const user = verifiedProfile(await UserModel.findOne({ discordId: userId }).lean());
 
         const embed = new EmbedBuilder()
             .setTitle('Confirm Global Override Creation')
@@ -171,7 +179,7 @@ export class GlobalOverride extends ChatCommand {
                     name: 'Current Data',
                     value:
                         `Department: ${inlineCode(user?.department ?? '<not verified>')}\n` +
-                        `Entrance Year: ${inlineCode(user?.o365CreatedDate?.getFullYear().toString() ?? '<not verified>')}`,
+                        `Entrance Year: ${inlineCode(user?.entranceYear.toString() ?? '<not verified>')}`,
                     inline: true,
                 },
                 {
@@ -198,108 +206,59 @@ export class GlobalOverride extends ChatCommand {
 
         const message = await interaction.editReply({ embeds: [embed], components: [buttons] });
 
-        try {
-            const confirmInteraction = await message.awaitMessageComponent({
-                time: 1000 * 60 * 5,
-                filter: (i: MessageComponentInteraction) => i.user.id === interaction.user.id,
+        const confirmInteraction = await waitForButton(message, interaction.user.id);
+        if (!confirmInteraction) {
+            await interaction.editReply({
+                embeds: [new EmbedBuilder().setColor('Grey').setDescription('Global override creation timed out.')],
+                components: [],
             });
-
-            if (confirmInteraction.customId === 'globaloverrideCancel') {
-                await confirmInteraction.update({
-                    embeds: [new EmbedBuilder().setColor('Grey').setDescription('Global override creation cancelled.')],
-                    components: [],
-                });
-                return;
-            }
-
-            await confirmInteraction.deferUpdate();
-
-            const override = new VerificationOverrideModel({
-                discordId: userId,
-                guildId: 'GLOBAL',
-                createdBy: interaction.user.id,
-                department: department,
-                o365CreatedDate: entranceYear !== null ? new Date(entranceYear, 5) : undefined,
-                scope: OverrideScope.GLOBAL,
-            });
-
-            await override.save();
-
-            logger.info({
-                globalOverride: {
-                    message: `Global override created for ${userId}`,
-                    userId,
-                    department,
-                    entranceYear,
-                },
-                user: interaction.user.id,
-            });
-
-            const successEmbed = new EmbedBuilder()
-                .setTitle('Global Override Created')
-                .setColor('Green')
-                .setTimestamp()
-                .addFields(
-                    { name: 'User ID', value: inlineCode(userId), inline: true },
-                    { name: 'Department', value: inlineCode(department ?? '<not set>'), inline: true },
-                    { name: 'Entrance Year', value: inlineCode(entranceYear?.toString() ?? '<not set>'), inline: true }
-                );
-
-            const reassignButton = new ButtonBuilder()
-                .setCustomId('globaloverrideReassign')
-                .setLabel('Reassign Roles')
-                .setStyle(ButtonStyle.Primary);
-            const reassignButtons = new ActionRowBuilder<ButtonBuilder>().addComponents(reassignButton);
-
-            const reassignMessage = await confirmInteraction.editReply({ embeds: [successEmbed], components: [reassignButtons] });
-
-            try {
-                const reassignInteraction = await reassignMessage.awaitMessageComponent({
-                    time: 1000 * 60 * 5,
-                    filter: (i: MessageComponentInteraction) => i.user.id === interaction.user.id,
-                });
-
-                if (reassignInteraction.customId === 'globaloverrideReassign') {
-                    await reassignInteraction.deferUpdate();
-
-                    const roleAssignmentService = new RoleAssignmentService(userId);
-                    const result = await roleAssignmentService.assignAllRoles(this.client);
-                    const totalGuilds = result.changedGuildIds.length + result.unchangedGuildIds.length;
-
-                    const successEmbed = new EmbedBuilder()
-                        .setTitle('Global Override Created')
-                        .setColor('Green')
-                        .setTimestamp()
-                        .addFields(
-                            { name: 'User ID', value: inlineCode(userId), inline: true },
-                            { name: 'Department', value: inlineCode(department ?? '<not set>'), inline: true },
-                            { name: 'Entrance Year', value: inlineCode(entranceYear?.toString() ?? '<not set>'), inline: true },
-                            {
-                                name: 'Roles Updated',
-                                value: `Roles have been updated in ${result.changedGuildIds.length}/${totalGuilds} guilds.`,
-                                inline: false,
-                            }
-                        );
-
-                    await reassignInteraction.editReply({ embeds: [successEmbed], components: [] });
-                }
-            } catch (e) {
-                if ((e as Error).name === 'Error [InteractionCollectorError]') {
-                    await reassignMessage.edit({ components: [] });
-                } else {
-                    throw e;
-                }
-            }
-        } catch (e) {
-            if ((e as Error).name === 'Error [InteractionCollectorError]') {
-                await interaction.editReply({
-                    embeds: [new EmbedBuilder().setColor('Grey').setDescription('Global override creation timed out.')],
-                    components: [],
-                });
-            } else {
-                throw e;
-            }
+            return;
         }
+
+        if (confirmInteraction.customId !== 'globaloverrideConfirm') {
+            await confirmInteraction.update({
+                embeds: [new EmbedBuilder().setColor('Grey').setDescription('Global override creation cancelled.')],
+                components: [],
+            });
+            return;
+        }
+
+        await confirmInteraction.deferUpdate();
+
+        const created = await createOverrides({ scope: OverrideScope.GLOBAL }, [userId], interaction.user.id, {
+            department,
+            entranceYear: entranceYear ?? undefined,
+        });
+        if (!created) {
+            await interaction.editReply({
+                content: 'A global override already exists or is being created. Review it with /globaloverride view.',
+                embeds: [],
+                components: [],
+            });
+            return;
+        }
+
+        logger.info({
+            globalOverride: {
+                message: `Global override created for ${userId}`,
+                userId,
+                department,
+                entranceYear,
+            },
+            user: interaction.user.id,
+        });
+
+        const successEmbed = new EmbedBuilder()
+            .setTitle('Global Override Created')
+            .setColor('Green')
+            .setTimestamp()
+            .addFields(
+                { name: 'User ID', value: inlineCode(userId), inline: true },
+                { name: 'Department', value: inlineCode(department ?? '<not set>'), inline: true },
+                { name: 'Entrance Year', value: inlineCode(entranceYear?.toString() ?? '<not set>'), inline: true }
+            );
+
+        await this.offerSync(interaction, userId, successEmbed);
     }
 
     private async handleView(
@@ -308,11 +267,7 @@ export class GlobalOverride extends ChatCommand {
     ): Promise<void> {
         const userId = args.getString('user', true);
 
-        const override = await VerificationOverrideModel.findOne({
-            discordId: userId,
-            scope: OverrideScope.GLOBAL,
-            deleted: { $exists: false },
-        });
+        const override = await findActiveOverride({ scope: OverrideScope.GLOBAL }, userId);
 
         if (!override) {
             await interaction.editReply({
@@ -330,7 +285,7 @@ export class GlobalOverride extends ChatCommand {
                 { name: 'Department', value: inlineCode(override.department ?? '<not set>'), inline: true },
                 {
                     name: 'Entrance Year',
-                    value: inlineCode(override.o365CreatedDate?.getFullYear().toString() ?? '<not set>'),
+                    value: inlineCode(override.o365CreatedDate?.getUTCFullYear().toString() ?? '<not set>'),
                     inline: true,
                 },
                 { name: 'Created By', value: `<@${override.createdBy}>`, inline: true },
@@ -350,11 +305,7 @@ export class GlobalOverride extends ChatCommand {
     ): Promise<void> {
         const userId = args.getString('user', true);
 
-        const override = await VerificationOverrideModel.findOne({
-            discordId: userId,
-            scope: OverrideScope.GLOBAL,
-            deleted: { $exists: false },
-        });
+        const override = await findActiveOverride({ scope: OverrideScope.GLOBAL }, userId);
 
         if (!override) {
             await interaction.editReply({
@@ -363,16 +314,17 @@ export class GlobalOverride extends ChatCommand {
             return;
         }
 
-        override.deleted = new Date();
-        override.deletedBy = interaction.user.id;
-        await override.save();
+        if (!(await deleteOverride(override, interaction.user.id))) {
+            await interaction.editReply('This global override has already been deleted.');
+            return;
+        }
 
         logger.info({
             globalOverride: {
                 message: `Global override deleted for ${userId}`,
                 userId,
                 department: override.department,
-                entranceYear: override.o365CreatedDate?.getFullYear(),
+                entranceYear: override.o365CreatedDate?.getUTCFullYear(),
             },
             user: interaction.user.id,
         });
@@ -386,11 +338,32 @@ export class GlobalOverride extends ChatCommand {
                 { name: 'Previous Department', value: inlineCode(override.department ?? '<not set>'), inline: true },
                 {
                     name: 'Previous Year',
-                    value: inlineCode(override.o365CreatedDate?.getFullYear().toString() ?? '<not set>'),
+                    value: inlineCode(override.o365CreatedDate?.getUTCFullYear().toString() ?? '<not set>'),
                     inline: true,
                 }
             );
 
-        await interaction.editReply({ embeds: [embed] });
+        await this.offerSync(interaction, userId, embed);
+    }
+
+    private async offerSync(interaction: ChatInputCommandInteraction, userId: string, embed: EmbedBuilder) {
+        embed.setDescription(
+            'This change applies on the next sync. Existing roles remain until then. Sync now to add and remove verification roles across servers, including roles assigned manually.'
+        );
+        const button = new ButtonBuilder().setCustomId('globaloverrideReassign').setLabel('Sync roles now').setStyle(ButtonStyle.Primary);
+        const message = await interaction.editReply({
+            embeds: [embed],
+            components: [new ActionRowBuilder<ButtonBuilder>().addComponents(button)],
+        });
+        const choice = await waitForButton(message, interaction.user.id);
+        if (choice?.customId !== 'globaloverrideReassign') {
+            await interaction.editReply({ components: [] });
+            return;
+        }
+
+        await choice.deferUpdate();
+        await interaction.editReply({ components: [], embeds: [embed.setDescription('Syncing verification roles…')] });
+        const summary = await assignAllRoles(this.client, userId);
+        await interaction.editReply({ embeds: [embed.setDescription(syncSummary(summary))] });
     }
 }

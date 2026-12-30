@@ -1,8 +1,10 @@
 import { ChatCommand } from '../ChatCommand';
 import Client from '#src/Client';
-import { ChatInputCommandInteraction, EmbedBuilder, Snowflake, Role, inlineCode } from 'discord.js';
+import { ChatInputCommandInteraction, EmbedBuilder, inlineCode } from 'discord.js';
 import { GuildConfigCache } from '#util/guildConfigCache';
 import UserModel from '#models/user.model';
+import { prepareRules } from '#src/verification/roles';
+import { describeProblem } from '#util/roleMessages';
 
 export class VerifyStats extends ChatCommand {
     constructor(client: Client) {
@@ -34,16 +36,14 @@ export class VerifyStats extends ChatCommand {
             return;
         }
 
-        const roleIds: Snowflake[] = [];
-        for (const rule of config.verificationRules?.rules ?? []) {
-            for (const role of rule.roles) {
-                roleIds.push(role.id);
-            }
+        const rules = prepareRules(config.verificationRules);
+        if (!rules.success) {
+            await interaction.editReply({ content: describeProblem(rules) });
+            return;
         }
 
-        const roles = (
-            (await Promise.all([...new Set(roleIds)].map((id) => guild.roles.fetch(id)))).filter((role) => role !== null) as Role[]
-        ).sort((a, b) => b.rawPosition - a.rawPosition);
+        const [allMembers, allRoles] = await Promise.all([guild.members.fetch(), guild.roles.fetch()]);
+        const roles = allRoles.filter((role) => rules.value.managed.has(role.id)).sort((a, b) => b.rawPosition - a.rawPosition);
 
         const maxInfoLabelLength = 16;
         const maxRoleNameLength = Math.max(
@@ -51,13 +51,14 @@ export class VerifyStats extends ChatCommand {
             roles.reduce((max, role) => Math.max(max, role.name.length), 0)
         );
 
-        const allMembers = await guild.members.fetch();
         const userMembers = allMembers.filter((member) => !member.user.bot);
         const botMembers = allMembers.filter((member) => member.user.bot);
 
         const userIds = userMembers.map((member) => member.id);
         const verifiedUserCount = await UserModel.countDocuments({ verified: true, discordId: { $in: userIds } });
 
+        const percentage = userMembers.size ? ((100 * verifiedUserCount) / userMembers.size).toFixed(2) : '0.00';
+        const roleLines = roles.map((role) => `${this.formatLabel(role.name, maxRoleNameLength)} ${role.members.size} Members`);
         const embed = new EmbedBuilder()
             .setTitle('Server Verification Stats')
             .setColor('Blue')
@@ -66,15 +67,12 @@ export class VerifyStats extends ChatCommand {
                 ${this.formatLabel('Total Members', maxInfoLabelLength)} ${allMembers.size} (${userMembers.size} users, ${
                     botMembers.size
                 } bots)
-                ${this.formatLabel('Verified Members', maxInfoLabelLength)} ${verifiedUserCount}/${userMembers.size} (${(
-                    (verifiedUserCount / userMembers.size) *
-                    100
-                ).toFixed(2)}%)
+                ${this.formatLabel('Linked accounts', maxInfoLabelLength)} ${verifiedUserCount}/${userMembers.size} (${percentage}%)
                 `
             )
             .addFields({
                 name: 'Roles',
-                value: roles.map((role) => `${this.formatLabel(role.name, maxRoleNameLength)} ${role.members.size} Members`).join('\n'),
+                value: roleLines.join('\n').slice(0, 1024) || 'No configured roles could be found.',
             })
             .setTimestamp();
 

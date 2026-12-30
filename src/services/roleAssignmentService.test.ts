@@ -1,353 +1,436 @@
-import { GuildConfig } from '#models/guildConfig.model';
-import { User, UserRequiredForVerification } from '#models/user.model';
-import { RoleAssignmentService } from './roleAssignmentService';
-import { SHA256 } from 'crypto-js';
+import { Guild, RESTJSONErrorCodes } from 'discord.js';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+import { connect, connection } from 'mongoose';
+import GuildConfigModel from '#models/guildConfig.model';
+import UserModel from '#models/user.model';
+import BanModel from '#models/ban.model';
+import VerificationOverrideModel, { OverrideScope } from '#models/verificationOverride.model';
+import type Client from '#src/Client';
+import { GuildConfigCache } from '#util/guildConfigCache';
+import { Modlog } from '#util/modlog';
+import { assignAllRoles, assignGuildRoles, assignmentStatus, previewGuildRoles } from './roleAssignmentService';
+import * as imports from './customImports';
+import { verifiedProfile } from './verificationIdentity';
 
-describe('roleAssignmentService', () => {
-    describe('getMatchingRoleData', () => {
-        describe('user data is invalid', () => {
-            const config = {
-                enableVerification: true,
-                verificationRules: {
-                    baseYear: 2020,
-                    rules: [
-                        {
-                            roles: [
-                                {
-                                    id: '5',
-                                    name: 'Test Role',
-                                },
-                            ],
-                            department: 'any',
-                            matchType: 'anything',
-                            yearMatch: 'all',
-                        },
-                    ],
-                },
-            };
+jest.mock('#util/logger', () => ({ logger: { warn: jest.fn(), error: jest.fn(), info: jest.fn() } }));
 
-            it('returns an empty array when a user is null', () => {
-                const user = null;
-                expect(RoleAssignmentService.getMatchingRoleData(user, config).length).toBe(0);
-            });
+const guildId = 'test-guild';
+const discordId = 'student';
+const profile = { discordId, verified: true, department: 'SE', uwid: 'student01', o365CreatedDate: new Date('2023-06-01') };
+const role = (id: string) => ({ id, name: id });
+const verificationRules = {
+    baseYear: 2023,
+    rules: ['SE', 'CS'].map((department) => ({
+        department,
+        yearMatch: 'equal',
+        matchType: 'exact',
+        roles: [role('verified'), role(department)],
+    })),
+    unverified: { roles: [role('waiting')] },
+};
 
-            it('returns an empty array when a user is unverified', () => {
-                const user = {
-                    verified: false,
-                    uwid: 'abc12efg',
-                    department: 'SE',
-                    o365CreatedDate: new Date(),
-                } as User;
-                expect(RoleAssignmentService.getMatchingRoleData(user, config).length).toBe(0);
-            });
+function discord(...ids: string[]) {
+    const current = new Map(ids.map((id) => [id, role(id)]));
+    const add = jest.fn((id: string) => Promise.resolve(current.set(id, role(id))));
+    const remove = jest.fn((id: string) => Promise.resolve(current.delete(id)));
+    const member = {
+        user: { id: discordId, bot: false },
+        roles: { cache: current, add, remove },
+        id: discordId,
+        manageable: true,
+        nickname: '',
+        setNickname: jest.fn().mockResolvedValue(undefined),
+    };
+    const roles = new Map(['waiting', 'verified', 'SE', 'CS', 'manual'].map((id) => [id, { ...role(id), editable: true }]));
+    const guild = {
+        id: guildId,
+        name: 'CS Club',
+        roles: { cache: roles },
+        members: { fetch: jest.fn().mockResolvedValue(member), me: { permissions: { has: () => true } } },
+    };
+    Object.assign(member, { guild });
+    return { guild: guild as unknown as Guild, member, current, add, remove, roles, fetch: guild.members.fetch };
+}
 
-            it('returns an empty array when a user is missing a uwid', () => {
-                const user = {
-                    verified: true,
-                    department: 'SE',
-                    o365CreatedDate: new Date(),
-                } as User;
-                expect(RoleAssignmentService.getMatchingRoleData(user, config).length).toBe(0);
-            });
+const guildOverride = { guildId, discordId, createdBy: 'admin', scope: OverrideScope.GUILD };
+const globalOverride = { ...guildOverride, guildId: 'GLOBAL', scope: OverrideScope.GLOBAL, createdBy: 'owner' };
 
-            it('returns an empty array when a user is missing a department', () => {
-                const user = {
-                    verified: true,
-                    uwid: 'abc12efg',
-                    o365CreatedDate: new Date(),
-                } as User;
-                expect(RoleAssignmentService.getMatchingRoleData(user, config).length).toBe(0);
-            });
+describe('verification adapter', () => {
+    let mongo: MongoMemoryServer;
+    beforeAll(async () => {
+        mongo = await MongoMemoryServer.create();
+        await connect(mongo.getUri());
+    }, 60000);
+    afterAll(async () => {
+        await connection.close();
+        await mongo.stop();
+    });
+    beforeEach(async () => {
+        await Promise.all([
+            GuildConfigModel.deleteMany({}),
+            UserModel.deleteMany({}),
+            BanModel.deleteMany({}),
+            VerificationOverrideModel.deleteMany({}),
+        ]);
+        await GuildConfigModel.create({ guildId, enableVerification: true, verificationRules });
+    });
+    afterEach(() => jest.restoreAllMocks());
 
-            it('returns an empty array when a user is missing an o365 created date', () => {
-                const user = {
-                    verified: true,
-                    uwid: 'abc12efg',
-                    department: 'SE',
-                } as User;
-                expect(RoleAssignmentService.getMatchingRoleData(user, config).length).toBe(0);
-            });
+    it('previews the same changes it executes, preserving manual roles outside verification', async () => {
+        const { guild, current, add, remove } = discord('manual', 'CS', 'waiting');
+        await UserModel.create(profile);
+        const preview = await previewGuildRoles(guild, discordId);
+        expect(preview).toMatchObject({ success: true, value: { desired: ['verified', 'SE'], remove: ['CS', 'waiting'] } });
+        expect(add).not.toHaveBeenCalled();
+        expect(remove).not.toHaveBeenCalled();
+
+        const result = await assignGuildRoles(guild, discordId);
+        expect(result).toMatchObject(preview);
+        expect([...current.keys()]).toEqual(['manual', 'verified', 'SE']);
+        expect(assignmentStatus(result)).toBe('changed');
+        const again = await assignGuildRoles(guild, discordId);
+        expect(assignmentStatus(again)).toBe('unchanged');
+        expect(again).toMatchObject({ value: { desired: ['verified', 'SE'], add: [], remove: [] } });
+        expect(add).toHaveBeenCalledTimes(2);
+        expect(remove).toHaveBeenCalledTimes(2);
+    });
+
+    it('previews complementary overrides and revokes stale roles after a partial override is deleted', async () => {
+        const { guild, current } = discord('waiting');
+        await VerificationOverrideModel.create({ ...globalOverride, o365CreatedDate: profile.o365CreatedDate });
+        const preview = await previewGuildRoles(guild, discordId, { kind: 'create', values: { department: 'CS' } });
+        expect(preview).toMatchObject({ success: true, value: { desired: ['verified', 'CS'], remove: ['waiting'] } });
+        const saved = await VerificationOverrideModel.create({ ...guildOverride, department: 'CS' });
+        expect(await assignGuildRoles(guild, discordId)).toMatchObject(preview);
+        const afterDeletion = await previewGuildRoles(guild, discordId, { kind: 'delete', id: saved.id });
+        expect(afterDeletion).toMatchObject({ value: { desired: ['waiting'], remove: ['verified', 'CS'] } });
+        await saved.updateOne({ deleted: new Date() });
+        expect(await assignGuildRoles(guild, discordId)).toMatchObject(afterDeletion);
+        expect([...current.keys()]).toEqual(['waiting']);
+    });
+
+    it('applies the newest active guild override before a newer global override and hides its source', async () => {
+        const { guild } = discord();
+        const log = jest.spyOn(Modlog, 'logUserAction').mockResolvedValue(undefined);
+        await VerificationOverrideModel.create([
+            { ...guildOverride, department: 'SE', createdAt: new Date(1000) },
+            { ...guildOverride, department: 'CS', createdAt: new Date(2000) },
+            { ...guildOverride, department: 'SE', createdAt: new Date(3000), deleted: new Date() },
+            { ...globalOverride, department: 'SE', o365CreatedDate: profile.o365CreatedDate, createdAt: new Date(4000) },
+        ]);
+        const result = await assignGuildRoles(guild, discordId);
+        expect(result).toMatchObject({ value: { desired: ['verified', 'CS'] } });
+        expect(log.mock.calls[0][2]).toContain('<@admin>');
+        expect(log.mock.calls[0][2]).not.toContain('owner');
+    });
+
+    it('applies an imported year during both preview and execution of a department override', async () => {
+        const { guild } = discord('SE');
+        await UserModel.create({ ...profile, o365CreatedDate: new Date('2021-06-01') });
+        jest.spyOn(imports, 'lookupCustomImport').mockReturnValue({ departments: ['SE'], entranceYear: 2023 });
+        const preview = await previewGuildRoles(guild, discordId, { kind: 'create', values: { department: 'CS' } });
+        await VerificationOverrideModel.create({ ...guildOverride, department: 'CS' });
+        expect(preview).toMatchObject({ value: { desired: ['verified', 'CS'] } });
+        expect(await assignGuildRoles(guild, discordId)).toMatchObject(preview);
+    });
+
+    it('skips unverified members during all bulk runs, even one-time cleanup, but keeps configured join roles', async () => {
+        const { guild, add, remove, current } = discord('verified', 'SE', 'manual');
+        const revision = (await GuildConfigCache.fetchConfig(guild.id)).updatedAt?.getTime();
+        for (const cleanup of [[], [role('manual')]]) {
+            const result = await assignGuildRoles(guild, discordId, { kind: 'bulk', revision, cleanup });
+            expect(assignmentStatus(result)).toBe('skipped');
+            expect([...current.keys()]).toEqual(['verified', 'SE', 'manual']);
+        }
+        expect(add).not.toHaveBeenCalled();
+        expect(remove).not.toHaveBeenCalled();
+        current.clear();
+        await assignGuildRoles(guild, discordId);
+        expect([...current.keys()]).toEqual(['waiting']);
+    });
+
+    it('includes members who qualify by override alone in a bulk run', async () => {
+        const { guild, current } = discord('waiting');
+        const revision = (await GuildConfigCache.fetchConfig(guild.id)).updatedAt?.getTime();
+        await VerificationOverrideModel.create({ ...guildOverride, department: 'SE', o365CreatedDate: profile.o365CreatedDate });
+        await assignGuildRoles(guild, discordId, { kind: 'bulk', revision, cleanup: [] });
+        expect([...current.keys()]).toEqual(['verified', 'SE']);
+    });
+
+    it.each([
+        ['767143197813112833', '865768247366385664'],
+        ['798546372038098984', '800477641978806334'],
+    ])('only removes the legacy Unverified role after eligibility in %s', async (server, legacy) => {
+        const { guild, roles, current, add, remove } = discord(legacy, 'manual');
+        Object.assign(guild, { id: server });
+        roles.set(legacy, { ...role(legacy), editable: true });
+        await GuildConfigModel.create({ guildId: server, enableVerification: true, verificationRules });
+        await assignGuildRoles(guild, discordId);
+        expect(remove).not.toHaveBeenCalled();
+        expect(add).not.toHaveBeenCalledWith(legacy, expect.anything());
+        await UserModel.create(profile);
+        const preview = await previewGuildRoles(guild, discordId);
+        expect(preview).toMatchObject({ success: true, value: { remove: [legacy, 'waiting'] } });
+        expect(await assignGuildRoles(guild, discordId)).toMatchObject(preview);
+        expect([...current.keys()]).toEqual(['manual', 'verified', 'SE']);
+        roles.delete(legacy);
+        expect((await assignGuildRoles(guild, discordId)).success).toBe(true);
+    });
+
+    it('applies cleanup only to explicitly supplied roles for a single sync', async () => {
+        const { guild, current } = discord('manual');
+        await UserModel.create(profile);
+        await assignGuildRoles(guild, discordId);
+        expect(current.has('manual')).toBe(true);
+        const revision = (await GuildConfigCache.fetchConfig(guild.id)).updatedAt?.getTime();
+        await assignGuildRoles(guild, discordId, { kind: 'bulk', revision, cleanup: [role('manual')] });
+        expect(current.has('manual')).toBe(false);
+        current.set('manual', role('manual'));
+        await assignGuildRoles(guild, discordId);
+        expect(current.has('manual')).toBe(true);
+    });
+
+    it('keeps existing roles for disabled, unconfigured and unmanageable rulesets, including unverified-only settings', async () => {
+        const { guild, add, remove, roles } = discord('SE');
+        const config = await GuildConfigCache.fetchOrCreate(guildId);
+        config.enableVerification = false;
+        await config.save();
+        expect(await assignGuildRoles(guild, discordId)).toEqual({ success: false, error: 'disabled' });
+        config.enableVerification = true;
+        config.verificationRules = { rules: [], baseYear: -1 };
+        await config.save();
+        expect(await assignGuildRoles(guild, discordId)).toEqual({ success: false, error: 'no-rules' });
+        config.verificationRules.unverified = verificationRules.unverified;
+        await config.save();
+        roles.delete('waiting');
+        expect(await assignGuildRoles(guild, discordId)).toEqual({
+            success: false,
+            error: 'unmanageable-roles',
+            missing: [role('waiting')],
+            restricted: [],
         });
+        expect(add).not.toHaveBeenCalled();
+        expect(remove).not.toHaveBeenCalled();
+    });
 
-        describe('verification rules are invalid', () => {
-            const user = {
-                verified: true,
-                uwid: 'abc12efg',
-                department: 'SE',
-                o365CreatedDate: new Date(),
-            } as User;
+    it('names inaccessible and missing roles in the preview and moderation log', async () => {
+        const { guild, roles, remove, add } = discord('CS');
+        await UserModel.create(profile);
+        roles.get('SE')!.editable = false;
+        roles.delete('verified');
+        const log = jest.spyOn(Modlog, 'logInfoMessage').mockResolvedValue(undefined);
+        const result = await previewGuildRoles(guild, discordId);
+        expect(result).toEqual({ success: false, error: 'unmanageable-roles', missing: [role('verified')], restricted: ['SE'] });
+        expect(await assignGuildRoles(guild, discordId)).toEqual(result);
+        expect(log.mock.calls[0][2]).toContain('<@&SE>');
+        expect(log.mock.calls[0][2]).toContain('`verified` (verified)');
+        expect(remove).not.toHaveBeenCalled();
+        expect(add).not.toHaveBeenCalled();
+    });
 
-            const validVerificationRules = {
-                baseYear: 2020,
-                rules: [
-                    {
-                        roles: [
-                            {
-                                id: '5',
-                                name: 'Test Role',
-                            },
-                        ],
-                        department: 'any',
-                        matchType: 'anything',
-                        yearMatch: 'all',
-                    },
-                ],
-            };
+    it('leaves roles alone when requesting a sign-in link, even when the rules are broken', async () => {
+        const { guild, add, remove, roles } = discord('verified');
+        for (const editable of [true, false]) {
+            roles.get('SE')!.editable = editable;
+            expect(await assignGuildRoles(guild, discordId, { kind: 'verify' })).toEqual({ success: false, error: 'incomplete-profile' });
+        }
+        expect(add).not.toHaveBeenCalled();
+        expect(remove).not.toHaveBeenCalled();
+    });
 
-            it('returns an empty array when verification is disabled', () => {
-                const config = {
-                    enableVerification: false,
-                    verificationRules: validVerificationRules,
-                } as Pick<GuildConfig, 'enableVerification' | 'verificationRules'>;
-
-                expect(RoleAssignmentService.getMatchingRoleData(user, config).length).toBe(0);
-            });
-
-            it('returns an empty array when verification is enabled but no rules are defined', () => {
-                const config = {
-                    enableVerification: true,
-                } as Pick<GuildConfig, 'enableVerification' | 'verificationRules'>;
-
-                expect(RoleAssignmentService.getMatchingRoleData(user, config).length).toBe(0);
-            });
-
-            it('returns an empty array when verification is enabled but the rule array is empty', () => {
-                const config = {
-                    enableVerification: true,
-                    verificationRules: {
-                        baseYear: 2020,
-                        rules: [],
-                    },
-                } as Pick<GuildConfig, 'enableVerification' | 'verificationRules'>;
-
-                expect(RoleAssignmentService.getMatchingRoleData(user, config).length).toBe(0);
-            });
-        });
-
-        describe('user data and verification rules are valid', () => {
-            const exampleRoleData = {
-                id: '5',
-                name: 'Test Role',
-            };
-
-            const uwid = 'abc12efg';
-            let user: Required<UserRequiredForVerification>;
-            let config: Pick<GuildConfig, 'enableVerification' | 'verificationRules'>;
-
-            beforeEach(() => {
-                config = {
-                    enableVerification: true,
-                    verificationRules: {
-                        baseYear: 2020,
-                        rules: [
-                            {
-                                roles: [exampleRoleData],
-                                department: 'any',
-                                matchType: 'anything',
-                                yearMatch: 'all',
-                            },
-                        ],
-                    },
-                };
-
-                user = {
-                    verified: true,
-                    uwid: uwid,
-                    department: 'VPA/Software Engineering',
-                    o365CreatedDate: new Date(2020, 5),
-                };
-            });
-
-            afterEach(() => {
-                RoleAssignmentService.customImport.clear();
-            });
-
-            it('matches the user with an any rule', () => {
-                expect(RoleAssignmentService.getMatchingRoleData(user, config)).toEqual([exampleRoleData]);
-            });
-
-            it('only matches the user with a valid department equality check', () => {
-                config.verificationRules!.rules[0].matchType = 'exact';
-
-                config.verificationRules!.rules[0].department = 'VPA/Software Engineering';
-                expect(RoleAssignmentService.getMatchingRoleData(user, config)).toEqual([exampleRoleData]);
-
-                config.verificationRules!.rules[0].department = 'ENG/Electrical and Computer';
-                expect(RoleAssignmentService.getMatchingRoleData(user, config)).toEqual([]);
-            });
-
-            it('only matches the user with a valid department "begins with" check', () => {
-                config.verificationRules!.rules[0].matchType = 'begins';
-
-                config.verificationRules!.rules[0].department = 'VPA/';
-                expect(RoleAssignmentService.getMatchingRoleData(user, config)).toEqual([exampleRoleData]);
-
-                user.department = '1VPA/Software Engineering';
-                expect(RoleAssignmentService.getMatchingRoleData(user, config)).toEqual([]);
-            });
-
-            it('only matches the user with a valid department "contains" check', () => {
-                config.verificationRules!.rules[0].matchType = 'contains';
-
-                config.verificationRules!.rules[0].department = 'Eng';
-                expect(RoleAssignmentService.getMatchingRoleData(user, config)).toEqual([exampleRoleData]);
-
-                user.department = 'MAT/Mathematics Computer Science';
-                expect(RoleAssignmentService.getMatchingRoleData(user, config)).toEqual([]);
-            });
-
-            it('only matches the user with a year equality check when years are equal', () => {
-                config.verificationRules!.rules[0].yearMatch = 'equal';
-                expect(RoleAssignmentService.getMatchingRoleData(user, config)).toEqual([exampleRoleData]);
-
-                config.verificationRules!.rules[0].yearMatch = 'upper';
-                expect(RoleAssignmentService.getMatchingRoleData(user, config)).toEqual([]);
-
-                config.verificationRules!.rules[0].yearMatch = 'lower';
-                expect(RoleAssignmentService.getMatchingRoleData(user, config)).toEqual([]);
-            });
-
-            it('only matches the user with an upper year check when user is upper year', () => {
-                user.o365CreatedDate = new Date(2019, 5);
-
-                config.verificationRules!.rules[0].yearMatch = 'equal';
-                expect(RoleAssignmentService.getMatchingRoleData(user, config)).toEqual([]);
-
-                config.verificationRules!.rules[0].yearMatch = 'upper';
-                expect(RoleAssignmentService.getMatchingRoleData(user, config)).toEqual([exampleRoleData]);
-
-                config.verificationRules!.rules[0].yearMatch = 'lower';
-                expect(RoleAssignmentService.getMatchingRoleData(user, config)).toEqual([]);
-            });
-
-            it('only matches the user with an lower year check when user is lower year', () => {
-                user.o365CreatedDate = new Date(2021, 5);
-
-                config.verificationRules!.rules[0].yearMatch = 'equal';
-                expect(RoleAssignmentService.getMatchingRoleData(user, config)).toEqual([]);
-
-                config.verificationRules!.rules[0].yearMatch = 'upper';
-                expect(RoleAssignmentService.getMatchingRoleData(user, config)).toEqual([]);
-
-                config.verificationRules!.rules[0].yearMatch = 'lower';
-                expect(RoleAssignmentService.getMatchingRoleData(user, config)).toEqual([exampleRoleData]);
-            });
-
-            it('considers a user who started in May of one year as starting in the previous year', () => {
-                user.o365CreatedDate = new Date(2020, 4);
-                config.verificationRules!.baseYear = 2019;
-
-                config.verificationRules!.rules[0].yearMatch = 'equal';
-                expect(RoleAssignmentService.getMatchingRoleData(user, config)).toEqual([exampleRoleData]);
-
-                config.verificationRules!.rules[0].yearMatch = 'upper';
-                expect(RoleAssignmentService.getMatchingRoleData(user, config)).toEqual([]);
-
-                config.verificationRules!.rules[0].yearMatch = 'lower';
-                expect(RoleAssignmentService.getMatchingRoleData(user, config)).toEqual([]);
-            });
-
-            describe('when multiple matching rules exist', () => {
-                const roleData1 = {
-                    id: '5',
-                    name: 'Test Role',
-                };
-                const roleData2 = {
-                    id: '6',
-                    name: 'Other Test Role',
-                };
-                const config = {
-                    enableVerification: true,
-                    verificationRules: {
-                        baseYear: 2020,
-                        rules: [
-                            {
-                                roles: [roleData1],
-                                department: 'any',
-                                matchType: 'anything',
-                                yearMatch: 'all',
-                            },
-                            {
-                                roles: [roleData2],
-                                department: 'any',
-                                matchType: 'anything',
-                                yearMatch: 'all',
-                            },
-                        ],
-                    },
-                } as GuildConfig;
-
-                it('matches the first rule that applies', () => {
-                    expect(RoleAssignmentService.getMatchingRoleData(user, config)).toEqual([roleData1]);
-                });
-            });
-
-            describe('when the user has custom departments', () => {
-                beforeEach(() => {
-                    const hashedUWID = SHA256(uwid).toString();
-                    RoleAssignmentService.customImport.set(hashedUWID, {
-                        departments: ['CUSTOM DEPT 1', 'CUSTOM DEPT 2'],
-                        entranceYear: null,
-                    });
-
-                    config.verificationRules!.rules[0].matchType = 'exact';
-                });
-
-                it('matches all user departments', () => {
-                    config.verificationRules!.rules[0].department = 'VPA/Software Engineering';
-                    expect(RoleAssignmentService.getMatchingRoleData(user, config)).toEqual([exampleRoleData]);
-
-                    config.verificationRules!.rules[0].department = 'CUSTOM DEPT 1';
-                    expect(RoleAssignmentService.getMatchingRoleData(user, config)).toEqual([exampleRoleData]);
-
-                    config.verificationRules!.rules[0].department = 'CUSTOM DEPT 2';
-                    expect(RoleAssignmentService.getMatchingRoleData(user, config)).toEqual([exampleRoleData]);
-                });
-
-                it('does not match other departments', () => {
-                    config.verificationRules!.rules[0].department = 'OTHER DEPT';
-                    expect(RoleAssignmentService.getMatchingRoleData(user, config)).toEqual([]);
-                });
-            });
-
-            describe('when the user has a custom year', () => {
-                const hashedUWID = SHA256(uwid).toString();
-                const customYear = 2019;
-
-                beforeEach(() => {
-                    RoleAssignmentService.customImport.set(hashedUWID, {
-                        departments: [],
-                        entranceYear: customYear,
-                    });
-
-                    config.verificationRules!.rules[0].yearMatch = 'equal';
-                });
-
-                it('matches the custom year', () => {
-                    config.verificationRules!.baseYear = customYear;
-
-                    expect(RoleAssignmentService.getMatchingRoleData(user, config)).toEqual([exampleRoleData]);
-                });
-
-                it('does not match the old year', () => {
-                    config.verificationRules!.baseYear = 2020;
-
-                    expect(RoleAssignmentService.getMatchingRoleData(user, config)).toEqual([]);
-                });
-            });
-
-            describe('when rules use a custom year instead of the base year', () => {
-                it('checks the user against the year in the rule instead of the base year', () => {
-                    config.verificationRules!.rules[0].yearMatch = 'equal';
-                    config.verificationRules!.rules[0].year = 2019;
-
-                    user.o365CreatedDate = new Date(2019, 5);
-                    expect(RoleAssignmentService.getMatchingRoleData(user, config)).toEqual([exampleRoleData]);
-
-                    user.o365CreatedDate = new Date(2020, 5);
-                    expect(RoleAssignmentService.getMatchingRoleData(user, config)).toEqual([]);
-                });
-            });
+    it('syncs a complete override without requiring sign-in when the user requests verification', async () => {
+        const { guild } = discord('waiting');
+        await VerificationOverrideModel.create({ ...guildOverride, department: 'SE', o365CreatedDate: profile.o365CreatedDate });
+        expect(await assignGuildRoles(guild, discordId, { kind: 'verify' })).toMatchObject({
+            success: true,
+            value: { desired: ['verified', 'SE'], remove: ['waiting'] },
         });
     });
+
+    it('does not remove roles for incomplete Microsoft profiles', async () => {
+        const { guild, remove } = discord('verified');
+        await UserModel.create({ ...profile, department: undefined });
+        expect(await assignGuildRoles(guild, discordId)).toEqual({ success: false, error: 'incomplete-profile' });
+        expect(remove).not.toHaveBeenCalled();
+    });
+
+    it('blocks direct bans even without a UWID, and checks linked accounts when available', async () => {
+        const { guild, add, remove } = discord('waiting');
+        await UserModel.create({ discordId, verified: false });
+        await VerificationOverrideModel.create({ ...guildOverride, department: 'SE', o365CreatedDate: profile.o365CreatedDate });
+        const log = jest.spyOn(Modlog, 'logInfoMessage').mockResolvedValue(undefined);
+        const ban = await BanModel.create({ userId: discordId, guildId, uwid: profile.uwid, bannedBy: 'admin' });
+        expect(await assignGuildRoles(guild, discordId)).toEqual({ success: false, error: 'banned', bannedUserId: discordId });
+        expect(log.mock.calls[0][2]).not.toContain('linked');
+        await ban.updateOne({ userId: 'another-account' });
+        await UserModel.updateOne({ discordId }, profile);
+        expect(await assignGuildRoles(guild, discordId)).toEqual({ success: false, error: 'banned', bannedUserId: 'another-account' });
+        expect(log.mock.calls[1][2]).toContain('another-account');
+        expect(log.mock.calls[1][2]).toContain('same Waterloo account');
+        expect(log.mock.calls[1][2]).not.toContain(profile.uwid);
+        expect(add).not.toHaveBeenCalled();
+        expect(remove).not.toHaveBeenCalled();
+        await ban.updateOne({ expiry: new Date(0) });
+        expect((await assignGuildRoles(guild, discordId)).success).toBe(true);
+    });
+
+    it('distinguishes missing members, bots and unavailable Discord data', async () => {
+        const { guild, member, fetch, add, remove } = discord('SE');
+        fetch
+            .mockRejectedValueOnce({ code: RESTJSONErrorCodes.UnknownMember })
+            .mockRejectedValueOnce(new Error('Discord offline'))
+            .mockRejectedValueOnce(new Error('Still offline'));
+        expect(await assignGuildRoles(guild, discordId)).toEqual({ success: false, error: 'not-a-member' });
+        expect(await assignGuildRoles(guild, discordId)).toEqual({ success: false, error: 'lookup-failed' });
+        expect(fetch).toHaveBeenCalledTimes(3);
+        member.user.bot = true;
+        expect(await assignGuildRoles(guild, discordId)).toEqual({ success: false, error: 'bot' });
+        expect(add).not.toHaveBeenCalled();
+        expect(remove).not.toHaveBeenCalled();
+    });
+
+    it('retries a failed cross-server lookup before writing and only reports servers needing attention', async () => {
+        const { guild, fetch, add } = discord();
+        const client = { guilds: { cache: new Map([[guildId, guild]]) } } as unknown as Client;
+        await UserModel.create(profile);
+        fetch.mockRejectedValueOnce(new Error('temporary failure'));
+        expect(await assignAllRoles(client, discordId)).toMatchObject({ changed: 1, failed: 0, affectedServers: [] });
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(fetch).toHaveBeenLastCalledWith({ user: discordId, force: true });
+        expect(add).toHaveBeenCalledTimes(2);
+    });
+
+    it('never discloses a server name if membership cannot be confirmed after a retry', async () => {
+        const { guild, fetch, add, remove } = discord();
+        const client = { guilds: { cache: new Map([[guildId, guild]]) } } as unknown as Client;
+        fetch.mockRejectedValue(new Error('offline'));
+        expect(await assignAllRoles(client, discordId)).toMatchObject({ failed: 1, affectedServers: [] });
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(add).not.toHaveBeenCalled();
+        expect(remove).not.toHaveBeenCalled();
+    });
+
+    it('names a confirmed server without including the banned account in the cross-server summary', async () => {
+        const { guild, fetch } = discord();
+        const client = { guilds: { cache: new Map([[guildId, guild]]) } } as unknown as Client;
+        jest.spyOn(Modlog, 'logInfoMessage').mockResolvedValue(undefined);
+        await UserModel.create(profile);
+        await BanModel.create({ userId: 'other-account', guildId, uwid: profile.uwid, bannedBy: 'admin' });
+        const result = await assignAllRoles(client, discordId);
+        expect(result).toMatchObject({ blocked: 1, failed: 0, affectedServers: ['CS Club'] });
+        expect(JSON.stringify(result)).not.toContain('other-account');
+        expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not report a nonmember to the modlog of an unrelated server with broken rules', async () => {
+        const { guild, roles, fetch } = discord();
+        const client = { guilds: { cache: new Map([[guildId, guild]]) } } as unknown as Client;
+        const log = jest.spyOn(Modlog, 'logInfoMessage').mockResolvedValue(undefined);
+        roles.delete('SE');
+        fetch.mockRejectedValueOnce({ code: RESTJSONErrorCodes.UnknownMember });
+        expect(await assignAllRoles(client, discordId)).toMatchObject({ skipped: 1, failed: 0, affectedServers: [] });
+        expect(log).not.toHaveBeenCalled();
+    });
+
+    it('reports no match even when the sync also removed roles', async () => {
+        const { guild } = discord('SE');
+        const client = { guilds: { cache: new Map([[guildId, guild]]) } } as unknown as Client;
+        await UserModel.create({ ...profile, department: 'Arts' });
+        expect(await assignAllRoles(client, discordId)).toMatchObject({ changed: 1, noMatch: 1 });
+        expect(await assignAllRoles(client, discordId)).toMatchObject({ unchanged: 1, noMatch: 1 });
+    });
+
+    it('keeps a successful result if the optional nickname or log update fails', async () => {
+        const { guild, member } = discord();
+        await UserModel.create({ ...profile, givenName: 'Test User', surname: 'Student' });
+        await GuildConfigModel.updateOne({ guildId }, { $set: { 'verificationRules.renameType': 'FIRST_NAME' } });
+        await GuildConfigCache.fetchConfig(guildId, true);
+        member.setNickname.mockRejectedValueOnce(new Error('nickname unavailable'));
+        jest.spyOn(Modlog, 'logUserAction').mockRejectedValue(new Error('modlog unavailable'));
+        expect(await assignGuildRoles(guild, discordId)).toMatchObject({
+            success: true,
+            value: { add: ['verified', 'SE'], nicknameChanged: false },
+        });
+        expect(member.setNickname).toHaveBeenCalledWith('Test');
+    });
+
+    it('waits for an earlier write and plans again before applying a new identity even if gateway events are delayed', async () => {
+        const { guild, member, current, fetch, add, remove } = discord('verified', 'manual');
+        const held = new Set(current.keys());
+        await UserModel.create(profile);
+        let started!: () => void;
+        let release!: () => void;
+        const adding = new Promise<void>((resolve) => {
+            started = resolve;
+        });
+        const wait = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        // Single-role writes return a clone in discord.js. The original stays stale until
+        // a gateway event or an explicit REST refresh.
+        fetch.mockImplementation(({ force }: { force?: boolean }) => {
+            if (force) member.roles.cache = new Map([...held].map((id) => [id, role(id)]));
+            return Promise.resolve(member);
+        });
+        add.mockImplementation(async (id) => {
+            if (id === 'SE') {
+                started();
+                await wait;
+            }
+            held.add(id);
+            return current;
+        });
+        remove.mockImplementation((id) => Promise.resolve(held.delete(id)));
+
+        const first = assignGuildRoles(guild, discordId);
+        await adding;
+        await UserModel.updateOne({ discordId }, { department: 'CS' });
+        const next = assignGuildRoles(guild, discordId);
+        await new Promise((resolve) => setImmediate(resolve));
+        release();
+        const [, result] = await Promise.all([first, next]);
+        expect(result).toMatchObject({ success: true, value: { remove: ['SE'], add: ['CS'] } });
+        expect(held).toEqual(new Set(['verified', 'manual', 'CS']));
+        expect(await previewGuildRoles(guild, discordId)).toMatchObject({ value: { add: [], remove: [] } });
+    });
+
+    it('recomputes the remaining work after partial failure and never counts a failed write as unchanged', async () => {
+        await UserModel.create(profile);
+        const { guild, add, remove, current } = discord('waiting');
+        const client = { guilds: { cache: new Map([[guildId, guild]]) } } as unknown as Client;
+        add.mockRejectedValueOnce(new Error('write failed'));
+        const log = jest.spyOn(Modlog, 'logUserAction').mockResolvedValue(undefined);
+        expect(await assignGuildRoles(guild, discordId)).toEqual({
+            success: false,
+            error: 'partial-update',
+            action: 'add',
+            roleId: 'verified',
+        });
+        expect(log.mock.calls[0][2]).toContain('add <@&verified>');
+        expect(log.mock.calls[0][2]).not.toContain('<@&SE>');
+        add.mockRejectedValueOnce(new Error('still unavailable'));
+        expect(await assignAllRoles(client, discordId)).toMatchObject({
+            changed: 0,
+            unchanged: 0,
+            failed: 1,
+            affectedServers: ['CS Club'],
+        });
+        expect(await assignAllRoles(client, discordId)).toMatchObject({ changed: 1, failed: 0, affectedServers: [] });
+        expect([...current.keys()]).toEqual(['verified', 'SE']);
+        expect(remove).toHaveBeenCalledTimes(1);
+    });
+});
+
+it('accepts only complete verified profiles for automatic Microsoft verification', () => {
+    for (const user of [
+        null,
+        { ...profile, verified: false },
+        { ...profile, department: '' },
+        { ...profile, o365CreatedDate: undefined },
+        { ...profile, uwid: ' ' },
+        { ...profile, o365CreatedDate: new Date(0) },
+        { ...profile, o365CreatedDate: new Date('invalid') },
+    ]) {
+        expect(verifiedProfile(user)).toBeNull();
+    }
 });

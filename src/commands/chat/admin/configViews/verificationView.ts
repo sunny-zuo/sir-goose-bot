@@ -1,37 +1,22 @@
-import {
-    ActionRowBuilder,
-    ButtonBuilder,
-    MessageComponentInteraction,
-    EmbedBuilder,
-    ButtonStyle,
-    ComponentType,
-    bold,
-    codeBlock,
-} from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, MessageComponentInteraction, EmbedBuilder, ButtonStyle, ComponentType, bold } from 'discord.js';
 import { GuildConfigCache } from '#util/guildConfigCache';
-import { serializeVerificationRules } from '#util/verification';
 import { OverviewView } from './overviewView';
-import { Emojis } from '#util/constants';
+import { Emojis, VERIFICATION_ADMIN_PERMISSIONS, VERIFICATION_GUIDE_URL } from '#util/constants';
+import GuildConfigModel from '#models/guildConfig.model';
+import { prepareRules } from '#src/verification/roles';
+import { describeProblem, roleManagementNotice, verificationRulesMessage } from '#util/roleMessages';
 
 export class VerificationView {
     static async render(interaction: MessageComponentInteraction, filter: (i: MessageComponentInteraction) => boolean): Promise<void> {
-        const config = await GuildConfigCache.fetchOrCreate(interaction.guildId!);
+        const config = await GuildConfigCache.fetchConfig(interaction.guildId!);
+        const rules = prepareRules(config.verificationRules);
+        const state = config.enableVerification ? `${Emojis.GreenCheck} ${bold('enabled')}` : `${Emojis.RedCross} ${bold('disabled')}`;
+        const summary = rules.success ? `Managed verification roles: ${rules.value.managed.size}.` : describeProblem(rules);
 
         const embed = new EmbedBuilder()
             .setTitle('Verification Configuration')
-            .setDescription(
-                `${config.enableVerification ? Emojis.GreenCheck : Emojis.RedCross} Verification is currently ${
-                    config.enableVerification ? bold('enabled') : bold('disabled')
-                }.
-                
-                ${
-                    config.verificationRules
-                        ? 'Verification rules are set.'
-                        : `No verification rules are set, so ${bold(
-                              'verification currently has no effect'
-                          )}. [Create a ruleset here](https://sebot.sunnyzuo.com/)!`
-                }`
-            )
+            .setDescription(`Verification is ${state}.\n\n${summary}`)
+            .setFooter({ text: roleManagementNotice })
             .setColor('Blue')
             .setTimestamp();
 
@@ -51,10 +36,7 @@ export class VerificationView {
         );
 
         const row2 = new ActionRowBuilder<ButtonBuilder>().addComponents(
-            new ButtonBuilder()
-                .setStyle(ButtonStyle.Link)
-                .setLabel('Read the Verification Guide')
-                .setURL('https://sir-goose.notion.site/sir-goose/Setting-Up-Verification-0f309b2a00fc4e198b5f2182d2452fcd'),
+            new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Read the Verification Guide').setURL(VERIFICATION_GUIDE_URL),
             new ButtonBuilder().setCustomId('configVerificationBack').setStyle(ButtonStyle.Secondary).setLabel('Back')
         );
 
@@ -71,34 +53,25 @@ export class VerificationView {
         buttonCollector.on('collect', async (i) => {
             switch (i.customId) {
                 case 'configVerificationEnable':
-                    config.enableVerification = true;
-                    await config.save();
+                case 'configVerificationDisable': {
+                    if (!i.memberPermissions?.has(VERIFICATION_ADMIN_PERMISSIONS)) {
+                        await i.reply({ content: 'You need Manage Server and Manage Roles to change verification.', ephemeral: true });
+                        return;
+                    }
+                    // Only change the toggle. The rule editor may have saved newer rules since this view opened.
+                    const current = await GuildConfigModel.findOneAndUpdate(
+                        { guildId: config.guildId },
+                        { $set: { enableVerification: i.customId === 'configVerificationEnable' } },
+                        { new: true, upsert: true }
+                    );
+                    GuildConfigCache.updateCache(current);
                     buttonCollector.stop('completed');
                     await VerificationView.render(i, filter);
-                    break;
-                case 'configVerificationDisable':
-                    config.enableVerification = false;
-                    await config.save();
-                    buttonCollector.stop('completed');
-                    await VerificationView.render(i, filter);
-                    break;
-                case 'configVerificationViewRules': {
-                    const refreshedConfig = await GuildConfigCache.fetchOrCreate(i.guildId!);
-                    const embed = new EmbedBuilder().setColor('Blue').setTitle('Verification Rules')
-                        .setDescription(`[Click here to create or modify a new ruleset](https://sebot.sunnyzuo.com/). Current rules:
-                            ${codeBlock(serializeVerificationRules(refreshedConfig.verificationRules))}`);
-
-                    await i.reply({ embeds: [embed], ephemeral: true });
                     break;
                 }
-                case 'configVerificationSetRules': {
-                    const embed = new EmbedBuilder()
-                        .setColor('Yellow')
-                        .setDescription(
-                            'Verification rules currently cannot be edited in this menu. Please use the `/verifyrules` command for now.'
-                        );
-
-                    await i.reply({ embeds: [embed], ephemeral: true });
+                case 'configVerificationViewRules': {
+                    const refreshedConfig = await GuildConfigCache.fetchOrCreate(i.guildId!);
+                    await i.reply({ ...verificationRulesMessage(refreshedConfig), ephemeral: true });
                     break;
                 }
                 case 'configVerificationBack':

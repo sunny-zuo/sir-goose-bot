@@ -1,5 +1,7 @@
 import {
     Message,
+    ComponentType,
+    DiscordjsErrorCodes,
     CommandInteraction,
     InteractionReplyOptions,
     ButtonInteraction,
@@ -56,4 +58,19 @@ export function catchUnknownMessage(e: unknown) {
     } else {
         throw e;
     }
+}
+
+// A message-scoped prompt accepts a button from the requesting user only.
+// Expiration or deletion ends the prompt. Let real Discord errors reach the caller.
+export function waitForButton(message: Message, userId: string, minutes = 5) {
+    return message
+        .awaitMessageComponent({
+            componentType: ComponentType.Button,
+            time: minutes * 60 * 1000,
+            filter: (i) => i.user.id === userId,
+        })
+        .catch((error) => {
+            if (error.code !== DiscordjsErrorCodes.InteractionCollectorError) throw error;
+            return null;
+        });
 }
