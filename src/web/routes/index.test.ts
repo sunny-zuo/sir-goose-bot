@@ -1,5 +1,4 @@
 import { hash } from 'node:crypto';
-import { once } from 'node:events';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { MongoMemoryServer } from 'mongodb-memory-server-core';
@@ -8,7 +7,7 @@ import type Client from '#src/Client';
 import UserModel from '#models/user.model';
 import { assignAllRoles } from '#services/roleAssignmentService';
 import { issueVerificationLink } from '#services/verificationLinks';
-import { WebApp } from '../app';
+import { startWebApp } from '../app';
 
 jest.mock('#services/roleAssignmentService', () => ({ assignAllRoles: jest.fn() }));
 const mockLogs: string[] = [];
@@ -45,8 +44,7 @@ beforeAll(async () => {
     mongo = await MongoMemoryServer.create();
     await connect(mongo.getUri());
     await UserModel.init();
-    server = new WebApp({} as Client).app.listen(0, '127.0.0.1');
-    await once(server, 'listening');
+    server = await startWebApp({} as Client, { port: 0, host: '127.0.0.1' });
     origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }, 60000);
 
@@ -105,6 +103,11 @@ function microsoftReturns(profile: object) {
     provider.mockResolvedValueOnce(Response.json({ access_token: 'test-access-token' })).mockResolvedValueOnce(Response.json(profile));
 }
 
+it('rejects startup if another server is already using the verification port', async () => {
+    const { address, port } = server.address() as AddressInfo;
+    await expect(startWebApp({} as Client, { host: address, port })).rejects.toMatchObject({ code: 'EADDRINUSE' });
+});
+
 it('uses a separate state and S256 PKCE challenge without cookies or logging credentials', async () => {
     const session = await begin();
     const linkToken = session.url.split('/').at(-1)!;
@@ -133,6 +136,44 @@ it('uses a separate state and S256 PKCE challenge without cookies or logging cre
     for (const value of [linkToken, session.state, verifier, 'test-code', 'test-secret', 'test-access-token']) {
         expect(mockLogs.join('')).not.toContain(value);
     }
+});
+
+it.each(['https://example.com:8443', 'http://127.0.0.1:5000'])('uses one origin for links and callbacks at %s/', async (origin) => {
+    const env = process.env;
+    process.env = { ...env, SERVER_URI: `${origin}/` };
+    try {
+        const session = await begin();
+        expect(session.url.startsWith(`${origin}/verify/`)).toBe(true);
+        const callbackUrl = `${origin}/authorize`;
+        expect(session.location.searchParams.get('redirect_uri')).toBe(callbackUrl);
+        expect(await complete(session)).toBe(success);
+        const form = provider.mock.calls[0][1]?.body as URLSearchParams;
+        expect(form.get('redirect_uri')).toBe(callbackUrl);
+    } finally {
+        process.env = env;
+    }
+});
+
+it.each([
+    { CLIENT_ID: '' },
+    { CLIENT_SECRET: '   ' },
+    { TENANT_ID: '' },
+    { SERVER_URI: '' },
+    { SERVER_URI: 'invalid' },
+    { SERVER_URI: 'https://user@example.com' },
+    { SERVER_URI: 'https://example.com/nested' },
+    { SERVER_URI: 'http://example.com' },
+])('preserves a pending sign-in when settings are invalid (%j)', async (settings) => {
+    const session = await begin();
+    const env = process.env;
+    process.env = { ...env, ...settings };
+    try {
+        await expect(issueVerificationLink(discordId)).rejects.toThrow();
+        expect((await visit(session.url)).status).toBe(503);
+    } finally {
+        process.env = env;
+    }
+    expect(await complete(session)).toBe(success);
 });
 
 it('links a first-time user without exposing pending credentials on ordinary profile reads', async () => {

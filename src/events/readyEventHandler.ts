@@ -1,8 +1,7 @@
 import Client from '#src/Client';
 import { AdminConfigCache } from '#util/adminConfigCache';
 import { logger } from '#util/logger';
-import { Gauge, register } from '@prometheus-io/client';
-import express from 'express';
+import { Gauge } from '@prometheus-io/client';
 import { ActivityType, Events } from 'discord.js';
 import { GuildConfigCache } from '#util/guildConfigCache';
 
@@ -15,8 +14,6 @@ export class ReadyEventHandler {
         const client = this.client;
         // the user will never be null after the ready event is emitted
         logger.info({ event: { name: this.eventName } }, `Client is now ready! Logged in as ${client.user!.tag}`);
-
-        client.webApp.init();
 
         client.user!.setActivity('for /help', { type: ActivityType.Watching });
 
@@ -44,16 +41,6 @@ export class ReadyEventHandler {
             .catch((err) => {
                 logger.error({ event: { name: this.eventName }, err }, 'Error loading admin and guild config caches');
             });
-
-        const prom_app = express();
-        prom_app.get('/metrics', async (req, res) => {
-            res.set('Content-Type', register.contentType);
-            res.end(await register.metrics());
-        });
-        prom_app.listen(8080, (error) => {
-            if (error) return logger.error(error, 'Could not start the metrics server');
-            logger.info({ event: { name: this.eventName } }, 'Prometheus metrics server listening on port 8080');
-        });
 
         new Gauge({
             name: 'sir_goose_bot_guilds_total',

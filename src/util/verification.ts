@@ -116,7 +116,7 @@ async function syncOrRequestLink(client: Client, interaction: VerificationIntera
 
 // Overlapping commands can otherwise deliver an already-replaced link last.
 // Share only the current delivery. A later request should issue a fresh link.
-const deliveries = new Map<string, ReturnType<typeof deliverLink>>();
+const deliveries = new Map<string, { reply: ReturnType<typeof deliverLink>; pending: number }>();
 
 async function deliverLink(interaction: VerificationInteraction, isReverify: boolean) {
     const url = await issueVerificationLink(interaction.user.id, interaction.guild?.id);
@@ -142,13 +142,15 @@ async function sendVerificationLink(interaction: VerificationInteraction, isReve
 
     let delivery = deliveries.get(user.id);
     if (!delivery) {
-        delivery = deliverLink(interaction, isReverify);
+        delivery = { reply: deliverLink(interaction, isReverify), pending: 0 };
         deliveries.set(user.id, delivery);
     }
+    delivery.pending++;
     try {
-        await interaction.editReply(await delivery);
+        await interaction.editReply(await delivery.reply);
     } finally {
-        if (deliveries.get(user.id) === delivery) deliveries.delete(user.id);
+        delivery.pending--;
+        if (delivery.pending === 0) deliveries.delete(user.id);
     }
 
     if (guild) {

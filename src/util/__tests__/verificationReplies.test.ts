@@ -166,7 +166,13 @@ describe('verification link delivery', () => {
     ];
 
     beforeEach(() => {
-        process.env = { ...originalEnv, SERVER_URI: 'https://example.com' };
+        process.env = {
+            ...originalEnv,
+            SERVER_URI: 'https://example.com',
+            CLIENT_ID: 'test',
+            CLIENT_SECRET: 'test-secret',
+            TENANT_ID: 'test',
+        };
         jest.spyOn(roles, 'assignGuildRoles').mockResolvedValue({ success: false, error: 'incomplete-profile' });
         jest.spyOn(Modlog, 'logUserAction').mockResolvedValue(undefined);
     });
@@ -248,6 +254,56 @@ describe('verification link delivery', () => {
         expect(UserModel.updateOne).toHaveBeenCalledTimes(2);
         expect(second.send).toHaveBeenCalledTimes(1);
         expect(second.send.mock.calls[0][0].components[0].toJSON()).not.toEqual(first.send.mock.calls[0][0].components[0].toJSON());
+    });
+
+    it.each([true, false])('shares the link until the last private reply finishes (in guild = %s)', async (inGuild) => {
+        const first = request(inGuild);
+        const started = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        first.send.mockRejectedValue(new Error('DMs disabled'));
+        first.editReply.mockImplementationOnce(() => {
+            started.resolve();
+            return release.promise;
+        });
+        const slow = reverify.execute(first.interaction);
+        await started.promise;
+
+        async function anotherRequest() {
+            const next = request(inGuild);
+            next.send.mockRejectedValue(new Error('DMs disabled'));
+            await reverify.execute(next.interaction);
+            return next.editReply.mock.calls[0][0].components[0].toJSON();
+        }
+
+        const original = first.editReply.mock.calls[0][0].components[0].toJSON();
+        try {
+            expect(await anotherRequest()).toEqual(original);
+            expect(await anotherRequest()).toEqual(original);
+            expect(UserModel.updateOne).toHaveBeenCalledTimes(1);
+        } finally {
+            release.resolve();
+            await slow;
+        }
+        expect(await anotherRequest()).not.toEqual(original);
+        expect(UserModel.updateOne).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps incomplete sign-in settings from replacing a link, without blocking role sync', async () => {
+        delete process.env.CLIENT_SECRET;
+        const signIn = request();
+        await reverify.execute(signIn.interaction);
+        expect(signIn.response().description).toContain('/reverify');
+        expect(signIn.send).not.toHaveBeenCalled();
+        expect(UserModel.updateOne).not.toHaveBeenCalled();
+
+        jest.mocked(roles.assignGuildRoles).mockResolvedValueOnce({
+            success: true,
+            value: { selection: { kind: 'matched', ruleIndex: 0 }, desired: ['SE'], add: [], remove: [], nicknameChanged: false },
+        });
+        const linked = request();
+        await verify.execute(linked.interaction);
+        expect(linked.response().title).toBe('Roles up to date');
+        expect(linked.send).not.toHaveBeenCalled();
     });
 
     it('gives different people separate buttons even when requests overlap', async () => {

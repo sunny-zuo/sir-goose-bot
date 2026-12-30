@@ -1,23 +1,12 @@
 import type { User } from '#models/user.model';
+import type { VerificationSettings } from '#services/verificationSettings';
 import { verifiedProfile } from '#services/verificationIdentity';
 import { fetchJson } from '#util/fetchJson';
 
 type MicrosoftToken = { access_token?: string; refresh_token?: string };
 type MicrosoftProfile = Partial<Record<'userPrincipalName' | 'givenName' | 'surname' | 'department' | 'createdDateTime', string>>;
 
-export function microsoftSettings() {
-    const { TENANT_ID, CLIENT_ID, CLIENT_SECRET, SERVER_URI } = process.env;
-    if (!TENANT_ID || !CLIENT_ID || !CLIENT_SECRET || !SERVER_URI) return null;
-    return {
-        endpoint: `https://login.microsoftonline.com/${TENANT_ID}/oauth2/v2.0`,
-        clientSecret: CLIENT_SECRET,
-        params: { client_id: CLIENT_ID, redirect_uri: `${SERVER_URI}/authorize`, scope: 'offline_access user.read' },
-    };
-}
-
-type Settings = NonNullable<ReturnType<typeof microsoftSettings>>;
-
-export function microsoftSignInUrl(settings: Settings, attempt: { state: string; challenge: string }): string {
+export function microsoftSignInUrl(settings: VerificationSettings, attempt: { state: string; challenge: string }): string {
     const url = new URL(`${settings.endpoint}/authorize`);
     url.search = new URLSearchParams({
         ...settings.params,
@@ -31,7 +20,7 @@ export function microsoftSignInUrl(settings: Settings, attempt: { state: string;
 }
 
 export async function microsoftProfile(
-    settings: Settings,
+    settings: VerificationSettings,
     code: string,
     attempt: { discordId: string; verifier: string }
 ): Promise<User | null> {

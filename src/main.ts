@@ -1,6 +1,9 @@
+import { once } from 'node:events';
 import mongoose from 'mongoose';
-import { GatewayIntentBits, Partials } from 'discord.js';
+import { Events, GatewayIntentBits, Partials } from 'discord.js';
 import Client from './Client';
+import { startMetricsServer, startWebApp } from './web/app';
+import { verificationSettings } from './services/verificationSettings';
 import UserModel from '#models/user.model';
 import { loadCustomImports } from './services/customImports';
 import { logger } from '#util/logger';
@@ -29,8 +32,14 @@ async function init(): Promise<void> {
     logger.info('Successfully connected to MongoDB database');
 
     loadCustomImports();
+    if (!verificationSettings()) {
+        logger.warn('Cannot issue new verification links. Check SERVER_URI, TENANT_ID, CLIENT_ID and CLIENT_SECRET.');
+    }
 
-    await client.login(process.env.DISCORD_TOKEN);
+    // Keep the listener on the startup path so a bind error reaches the fatal error handler.
+    await Promise.all([once(client, Events.ClientReady), client.login(process.env.DISCORD_TOKEN)]);
+    await startWebApp(client, { port: Number(process.env.PORT || 5000) });
+    startMetricsServer();
 }
 
 let isShuttingDown = false;

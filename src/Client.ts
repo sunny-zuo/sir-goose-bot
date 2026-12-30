@@ -15,18 +15,14 @@ import ChatCommands from './commands/chat';
 import MessageContextMenuCommands from './commands/contextMenu/message';
 import UserContextMenuCommands from './commands/contextMenu/user';
 import { logger } from '#util/logger';
-import { WebApp } from './web/app';
 
 export default class Client extends Discord.Client {
     chatCommands: Collection<string, ChatCommand>;
     messageContextMenuCommands: Collection<string, MessageContextMenuCommand>;
     userContextMenuCommands: Collection<string, UserContextMenuCommand>;
-    webApp: WebApp;
 
     constructor(options: ClientOptions) {
         super(options);
-
-        this.webApp = new WebApp(this);
 
         this.chatCommands = new Collection<string, ChatCommand>();
         this.messageContextMenuCommands = new Collection<string, MessageContextMenuCommand>();

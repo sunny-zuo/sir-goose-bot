@@ -1,7 +1,8 @@
 import express from 'express';
 import { assignAllRoles } from '#services/roleAssignmentService';
 import { claimSignIn, saveVerifiedProfile, startSignIn } from '#services/verificationLinks';
-import { microsoftProfile, microsoftSettings, microsoftSignInUrl } from '../microsoft';
+import { verificationSettings } from '#services/verificationSettings';
+import { microsoftProfile, microsoftSignInUrl } from '../microsoft';
 
 const router = express.Router();
 
@@ -14,7 +15,7 @@ const retry = 'In a few minutes, return to Discord and select Verify again. For 
 router.head(['/verify/:link', '/authorize'], (_req, res) => res.sendStatus(204));
 
 router.get('/verify/:link', async (req, res) => {
-    const settings = microsoftSettings();
+    const settings = verificationSettings();
     if (!settings) return res.status(503).send(missingSettings);
 
     const attempt = await startSignIn(req.params.link);
@@ -24,7 +25,7 @@ router.get('/verify/:link', async (req, res) => {
 
 router.get('/authorize', async (req, res) => {
     const { code, state, error } = req.query;
-    const settings = microsoftSettings();
+    const settings = verificationSettings();
     if (!settings) return res.status(503).send(missingSettings);
     if (typeof state !== 'string') return res.send(invalidLink);
 

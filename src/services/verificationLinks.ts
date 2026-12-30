@@ -1,5 +1,6 @@
 import { hash, randomBytes } from 'node:crypto';
 import UserModel, { User } from '#models/user.model';
+import { verificationSettings } from './verificationSettings';
 
 const LINK_LIFETIME_MS = 6 * 60 * 60 * 1000;
 // A new tab needs its own Microsoft sign-in. Bound the space used by abandoned attempts.
@@ -14,9 +15,9 @@ function activeRequest() {
 }
 
 export async function issueVerificationLink(discordId: string, guildId?: string): Promise<string> {
-    if (!process.env.SERVER_URI) throw new Error('Verification URL is unset');
+    const settings = verificationSettings();
+    if (!settings) throw new Error('Verification is not configured');
     const link = token();
-    const url = new URL(`/verify/${link}`, process.env.SERVER_URI);
     await UserModel.updateOne(
         { discordId },
         {
@@ -30,7 +31,7 @@ export async function issueVerificationLink(discordId: string, guildId?: string)
         },
         { upsert: true }
     );
-    return url.href;
+    return `${settings.origin}/verify/${link}`;
 }
 
 export async function startSignIn(link: string) {

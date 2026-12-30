@@ -34,7 +34,9 @@ cd sir-goose-bot
 npm ci
 ```
 
-Copy `.env.example` to `.env` and fill in the settings. Use a public HTTPS origin for `SERVER_URI` with no trailing slash. Register `<SERVER_URI>/authorize` as the Microsoft redirect URI. Run `npm start` to build and launch with the local environment file. The container takes its settings from Compose.
+Copy `.env.example` to `.env` and fill in the settings. Run `npm start` to build and launch with the local environment file. The container takes its settings from Compose.
+
+For Microsoft sign-in, set `TENANT_ID`, `CLIENT_ID`, `CLIENT_SECRET` and `SERVER_URI`. Use a public HTTPS origin such as `https://example.com` with or without a trailing slash. Register `https://example.com/authorize` using your own domain. HTTP is accepted only for local development on a loopback address. If these settings are missing or the origin is invalid, existing role syncs still work and Sir Goose leaves pending links untouched.
 
 ### Development checks
 
@@ -74,7 +76,7 @@ docker compose -f docker-compose.yml -f docker-compose.oracle.yml up -d
 
 In Cloudflare Zero Trust, route the public hostname to `http://sir-goose:5000`. The VM does not need inbound ports `80` or `443`.
 
-The container healthcheck reports whether the web app is accepting requests. It becomes ready only after Discord login succeeds, so a slow Discord startup can temporarily show the container as unhealthy without causing a restart.
+The container healthcheck reports whether the web app is accepting requests. The web server starts once Discord is ready. If it cannot bind `PORT` (default `5000`), the bot exits with an error so Compose can restart it. A failure to bind the optional metrics listener on port `8080` only logs an error.
 
 The production container runs as UID/GID `1000`. Before starting it on a new host, give it access to its bind mounts:
 
