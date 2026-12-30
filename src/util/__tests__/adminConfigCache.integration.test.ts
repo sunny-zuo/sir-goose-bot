@@ -44,6 +44,16 @@ describe('AdminConfigCache Integration', () => {
         expect(cachedValue).toBe('testValue');
     });
 
+    it('preserves the rollback allowlist when changing only the preview flag', async () => {
+        const { VERIFY_OVERRIDE_GUILDS, VERIFY_OVERRIDE_PREVIEW } = AdminConfigCache.FLAGS;
+        await AdminConfigCache.setConfig(VERIFY_OVERRIDE_PREVIEW, 'true');
+        await AdminConfigModel.updateOne({}, { $set: { [`configs.${VERIFY_OVERRIDE_GUILDS}`]: { value: '123,456' } } });
+        await AdminConfigCache.setConfig(VERIFY_OVERRIDE_PREVIEW, 'false');
+        await AdminConfigCache.reloadCache();
+        expect(await AdminConfigCache.getConfig(VERIFY_OVERRIDE_GUILDS)).toBe('123,456');
+        expect(await AdminConfigCache.getConfig(VERIFY_OVERRIDE_PREVIEW)).toBe('false');
+    });
+
     it('should handle post-save hook cache updates', async () => {
         // Create config directly in database
         const configMap = new Map();

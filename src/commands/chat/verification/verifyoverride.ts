@@ -11,7 +11,7 @@ import Client from '#src/Client';
 import { beginOverride } from './verifyOverrideFlows/verifyOverrideAccess';
 import { handleViewOverride } from './verifyOverrideFlows/verifyOverrideView';
 import { handleDeleteOverride } from './verifyOverrideFlows/verifyOverrideDelete';
-import { handleCreateOverride } from './verifyOverrideFlows/verifyOverrideCreate';
+import { maxEntranceYear, minEntranceYear, openOverrideForm } from './verifyOverrideFlows/verifyOverrideForm';
 import { handleListOverrides } from './verifyOverrideFlows/verifyOverrideList';
 import { logger } from '#util/logger';
 
@@ -24,24 +24,24 @@ export class VerifyOverride extends ChatCommand {
             options: [
                 {
                     name: 'user',
-                    description: 'User to override verification data for',
+                    description: 'Preselect a member in the override form.',
                     type: ApplicationCommandOptionType.User,
-                    required: true,
+                    required: false,
                 },
                 {
                     name: 'department',
                     maxLength: 100,
-                    description: '[Optional] The verification department to set for the chosen user.',
+                    description: 'Preselect a department, including a value outside the standard list.',
                     type: ApplicationCommandOptionType.String,
                     required: false,
                 },
                 {
                     name: 'entranceyear',
-                    description: '[Optional] The entrance year to set for the chosen user.',
+                    description: 'Preselect the year the member started at Waterloo.',
                     type: ApplicationCommandOptionType.Number,
-                    minValue: 2000,
+                    minValue: minEntranceYear,
                     // intentionally cap at 3 years in the future to make it more clear that it is entrance year
-                    maxValue: new Date().getFullYear() + 3,
+                    maxValue: maxEntranceYear,
                     required: false,
                 },
             ],
@@ -96,23 +96,22 @@ export class VerifyOverride extends ChatCommand {
         interaction: ChatInputCommandInteraction,
         args: Omit<CommandInteractionOptionResolver, 'getMessage' | 'getFocused'>
     ): Promise<void> {
+        const subcommand = args.getSubcommand();
+        if (subcommand === 'create') {
+            const user = args.getUser('user');
+            await openOverrideForm(interaction, {
+                users: user ? [user] : [],
+                values: {
+                    department: args.getString('department')?.trim() || undefined,
+                    entranceYear: args.getNumber('entranceyear') ?? undefined,
+                },
+            });
+            return;
+        }
+
         const guild = await beginOverride(interaction);
         if (!guild) return;
-
-        const subcommand = args.getSubcommand();
         switch (subcommand) {
-            case 'create': {
-                const users = [args.getUser('user', true)];
-                const customDept = args.getString('department')?.trim() || undefined;
-                const customYear = args.getNumber('entranceyear');
-                if (customYear !== null && !Number.isInteger(customYear)) {
-                    await interaction.editReply('Please enter a whole entrance year.');
-                    return;
-                }
-
-                await handleCreateOverride(interaction, users, customDept, customYear?.toString());
-                break;
-            }
             case 'view': {
                 const targetUser = args.getUser('user', true);
                 await handleViewOverride(interaction, targetUser, guild);

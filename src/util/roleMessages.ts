@@ -82,6 +82,10 @@ function describePlan(result: RolePreview, formatRole: (id: string) => string): 
     return lines.join(' ');
 }
 
+export function overrideDetails(department: string | undefined, entranceYear: number | undefined) {
+    return `Department: ${inlineCode(department ?? 'Unchanged')}\nEntrance year: ${inlineCode(entranceYear?.toString() ?? 'Unchanged')}`;
+}
+
 export function overrideRoleChanges(guild: Guild, changes: { user?: User; preview: RolePreview }[], limit: number) {
     const text = changes.map(({ user, preview }) => (user ? `${user} — ` : '') + describePlan(preview, roleMention)).join('\n');
     if (text.length <= limit) return { text };

@@ -1,9 +1,14 @@
 import type { ChatInputCommandInteraction, CommandInteractionOptionResolver, Guild, User } from 'discord.js';
+import { PermissionsBitField } from 'discord.js';
+import { VERIFICATION_ADMIN_PERMISSIONS } from '#util/constants';
+import { GuildConfigCache } from '#util/guildConfigCache';
+import { AdminConfigCache } from '#util/adminConfigCache';
 import { MongoMemoryServer } from 'mongodb-memory-server-core';
 import { connect, connection } from 'mongoose';
 import { GlobalOverride } from '#commands/chat/owner/globaloverride';
 import { handleDeleteOverride } from '#commands/chat/verification/verifyOverrideFlows/verifyOverrideDelete';
 import { handleListOverrides } from '#commands/chat/verification/verifyOverrideFlows/verifyOverrideList';
+import { handleViewOverride } from '#commands/chat/verification/verifyOverrideFlows/verifyOverrideView';
 import VerificationOverrideModel, { OverrideScope } from '#models/verificationOverride.model';
 import type Client from '#src/Client';
 import * as roles from './roleAssignmentService';
@@ -14,6 +19,13 @@ jest.mock('#util/modlog', () => ({ Modlog: { logUserAction: jest.fn().mockResolv
 
 const global = { scope: OverrideScope.GLOBAL } as const;
 const server = { scope: OverrideScope.GUILD, guildId: 'guild' } as const;
+const guild = { id: server.guildId, roles: { cache: new Map() }, members: { cache: new Map() } } as unknown as Guild;
+const admin = {
+    inCachedGuild: () => true,
+    guild,
+    member: { permissions: new PermissionsBitField(VERIFICATION_ADMIN_PERMISSIONS) },
+    memberPermissions: new PermissionsBitField(VERIFICATION_ADMIN_PERMISSIONS),
+};
 const values = { department: 'SE', entranceYear: 2023 };
 let mongo: MongoMemoryServer;
 beforeAll(async () => {
@@ -26,6 +38,14 @@ afterAll(async () => {
 });
 beforeEach(async () => {
     await VerificationOverrideModel.deleteMany({});
+    jest.spyOn(GuildConfigCache, 'fetchConfig').mockResolvedValue({
+        guildId: server.guildId,
+        enableVerification: true,
+        enablePins: false,
+        enableModlog: false,
+        prefix: '$',
+    });
+    jest.spyOn(AdminConfigCache, 'getConfig').mockResolvedValue('false');
 });
 afterEach(() => {
     jest.restoreAllMocks();
@@ -63,28 +83,33 @@ it('lists the newest override per member and wraps both ways with one collector'
         createdAt: new Date('2020-01-01'),
     });
     await createOverrides(global, ['7'], 'owner', values);
-    const collector = { on: jest.fn() };
+    const collector = { on: jest.fn(), stop: jest.fn() };
     const message = { createMessageComponentCollector: jest.fn().mockReturnValue(collector) };
     const editReply = jest.fn().mockResolvedValue(message);
     const interaction = { user: { id: 'admin' }, editReply } as unknown as ChatInputCommandInteraction;
-    await handleListOverrides(interaction, { id: server.guildId } as Guild);
+    await handleListOverrides(interaction, guild);
 
     const first = editReply.mock.calls[0][0];
     expect(first.embeds[0].toJSON().title).toContain('(6 total)');
     expect(first.embeds[0].toJSON().footer.text).toBe('Page 1 of 2');
     const onClick = collector.on.mock.calls[0][1];
     const update = jest.fn();
-    await onClick({ isButton: () => true, customId: 'verifyoverrideListPrev', update });
+    await onClick({ ...admin, isButton: () => true, customId: 'verifyoverrideListPrev', update });
     const last = update.mock.calls[0][0];
     expect(last.embeds[0].toJSON().footer.text).toBe('Page 2 of 2');
     const options = [first, last].flatMap((page) => page.components[0].toJSON().components[0].options);
     expect(options.map((option) => option.value).sort()).toEqual(['1', '2', '3', '4', '5', '6']);
     expect(options.every((option) => option.description === '2023 | SE')).toBe(true);
-    await onClick({ isButton: () => true, customId: 'verifyoverrideListNext', update });
+    await onClick({ ...admin, isButton: () => true, customId: 'verifyoverrideListNext', update });
     expect(update.mock.calls[1][0].embeds[0].toJSON()).toEqual(first.embeds[0].toJSON());
     expect(message.createMessageComponentCollector).toHaveBeenCalledTimes(1);
     const { filter } = message.createMessageComponentCollector.mock.calls[0][0];
     expect(filter({ user: { id: 'other' } })).toBe(false);
+    await onClick({ ...admin, member: null, isButton: () => true, customId: 'verifyoverrideListNext', update });
+    expect(update).toHaveBeenLastCalledWith(
+        expect.objectContaining({ content: expect.stringContaining('Manage Roles'), components: [], embeds: [] })
+    );
+    expect(collector.stop).toHaveBeenCalled();
     await collector.on.mock.calls[1][1]();
     expect(editReply).toHaveBeenLastCalledWith({ components: [] });
 });
@@ -111,11 +136,45 @@ it('checks again when an owner confirms an old global creation prompt', async ()
     );
 });
 
-async function confirmDeletion() {
+it('reviews the current server override when another moderator replaced it after opening the details', async () => {
+    await createOverrides(server, ['1'], 'admin', values);
+    await createOverrides(global, ['1'], 'owner', { department: 'Private global department' });
+    jest.spyOn(roles, 'previewGuildRoles').mockResolvedValue({ success: false, error: 'not-a-member' });
+    const target = { id: '1', displayName: 'Maya', displayAvatarURL: () => 'https://example.com/avatar.png' } as User;
+    const user = { id: 'moderator' };
+    const cancel = { ...admin, user, customId: 'verifyoverrideDeleteCancel_1', deferUpdate: jest.fn(), editReply: jest.fn() };
+    const review = {
+        ...admin,
+        user,
+        customId: 'verifyoverrideViewDelete',
+        deferUpdate: jest.fn(),
+        editReply: jest.fn().mockResolvedValue({ awaitMessageComponent: jest.fn().mockResolvedValue(cancel) }),
+    };
+    const message = {
+        awaitMessageComponent: jest.fn(async () => {
+            const active = await findActiveOverride(server, '1');
+            await deleteOverride(active!, 'second');
+            await createOverrides(server, ['1'], 'second', { department: 'CS' });
+            return review;
+        }),
+    };
+    const editReply = jest.fn().mockResolvedValue(message);
+    await handleViewOverride({ user, editReply } as unknown as ChatInputCommandInteraction, target, guild);
+    const view = editReply.mock.calls[0][0].embeds[0].toJSON();
+    expect(view.description).toContain('`SE`');
+    expect(JSON.stringify(view)).not.toContain('Private global department');
+    const current = review.editReply.mock.calls[0][0].embeds[0].toJSON();
+    expect(current.fields[0].value).toContain('`CS`');
+    expect(cancel.editReply).toHaveBeenCalledWith(expect.objectContaining({ content: expect.stringContaining('cancelled') }));
+    expect((await findActiveOverride(server, '1'))?.department).toBe('CS');
+});
+
+async function confirmDeletion(permissions = admin.member.permissions) {
     const choice = {
+        ...admin,
         customId: 'verifyoverrideDeleteConfirm_1',
         user: { id: 'admin' },
-        memberPermissions: { has: () => true },
+        member: { permissions },
         deferUpdate: jest.fn(),
         editReply: jest.fn(),
     };
@@ -126,10 +185,17 @@ async function confirmDeletion() {
         editReply: jest.fn().mockResolvedValue(message),
     } as unknown as ChatInputCommandInteraction;
     const user = { id: '1', displayAvatarURL: () => 'https://example.com/avatar.png' } as unknown as User;
-    const guild = { id: 'guild', roles: { cache: new Map() } } as unknown as Guild;
     await handleDeleteOverride(interaction, user, guild);
     return { choice, message, preview: (interaction.editReply as jest.Mock).mock.calls[0][0] };
 }
+
+it('keeps an override when the moderator loses server permissions before confirming deletion', async () => {
+    await createOverrides(server, ['1'], 'admin', values);
+    jest.spyOn(roles, 'previewGuildRoles').mockResolvedValue({ success: false, error: 'not-a-member' });
+    const { choice } = await confirmDeletion(new PermissionsBitField(PermissionsBitField.Flags.ManageGuild));
+    expect(choice.editReply).toHaveBeenCalledWith(expect.objectContaining({ content: expect.stringContaining('Manage Roles') }));
+    expect(await findActiveOverride(server, '1')).not.toBeNull();
+});
 
 it.each([16, 50])('discloses all %i roles before a deletion and clears any file afterwards', async (count) => {
     await createOverrides(server, ['1'], 'admin', values);

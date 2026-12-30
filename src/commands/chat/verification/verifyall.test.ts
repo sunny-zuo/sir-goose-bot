@@ -97,6 +97,39 @@ describe('verification configuration and bulk confirmations', () => {
     });
     afterEach(() => jest.restoreAllMocks());
 
+    it('leaves the current rules intact if the admin flags cannot be loaded', async () => {
+        const { interaction, prompt } = request('sync');
+        jest.mocked(AdminConfigCache.getConfig).mockRejectedValueOnce(new Error('offline'));
+        await new VerifyRulesModalSubmitInteractionHandler({} as Client).execute(interaction as unknown as ModalSubmitInteraction);
+        expect(interaction.editReply).toHaveBeenCalledWith(expect.stringContaining('No rules changed'));
+        expect(prompt.awaitMessageComponent).not.toHaveBeenCalled();
+        const config = await GuildConfigModel.findOne({ guildId });
+        expect(config?.verificationRules?.rules[0].roles[0].id).toBe('old');
+    });
+
+    it.each([
+        { enabled: true, preview: false, allowed: '', visible: true },
+        { enabled: false, preview: false, allowed: '', visible: false },
+        { enabled: true, preview: true, allowed: 'other', visible: false },
+        { enabled: true, preview: true, allowed: guildId, visible: true },
+    ])('only advertises server overrides when available %j', async ({ enabled, preview, allowed, visible }) => {
+        jest.spyOn(GuildConfigCache, 'fetchConfig').mockResolvedValue({
+            guildId,
+            enableVerification: enabled,
+            enablePins: false,
+            enableModlog: false,
+            prefix: '$',
+            verificationRules: previous,
+        });
+        jest.mocked(AdminConfigCache.getConfig).mockImplementation((key) =>
+            Promise.resolve(key === AdminConfigCache.FLAGS.VERIFY_OVERRIDE_PREVIEW ? String(preview) : allowed)
+        );
+        const update = jest.fn();
+        const message = { createMessageComponentCollector: () => ({ on: jest.fn() }) };
+        await VerificationView.render({ guildId, update, message } as unknown as MessageComponentInteraction, () => true);
+        expect(update.mock.calls[0][0].embeds[0].toJSON().description.includes('/verifyoverride')).toBe(visible);
+    });
+
     it.each([true, false])(
         'rechecks toggle permissions and retains rules saved after /config was opened (allowed = %s)',
         async (allowed) => {

@@ -11,6 +11,7 @@ import { Modlog } from '#util/modlog';
 import { assignAllRoles, assignGuildRoles, assignmentStatus, previewGuildRoles } from './roleAssignmentService';
 import * as imports from './customImports';
 import { verifiedProfile } from './verificationIdentity';
+import { createOverrides, deleteOverride, findActiveOverride } from './verificationOverrides';
 
 jest.mock('#util/logger', () => ({ logger: { warn: jest.fn(), error: jest.fn(), info: jest.fn() } }));
 
@@ -93,6 +94,30 @@ describe('verification adapter', () => {
         expect(again).toMatchObject({ value: { desired: ['verified', 'SE'], add: [], remove: [] } });
         expect(add).toHaveBeenCalledTimes(2);
         expect(remove).toHaveBeenCalledTimes(2);
+    });
+
+    it('limits a server override and its revocation to that server for the same member', async () => {
+        const local = discord('waiting');
+        const other = discord('waiting');
+        Object.assign(other.guild, { id: 'other' });
+        await GuildConfigModel.create({ guildId: other.guild.id, enableVerification: true, verificationRules });
+        const server = { scope: OverrideScope.GUILD, guildId } as const;
+        const values = { department: 'SE', entranceYear: 2023 };
+        const preview = await previewGuildRoles(local.guild, discordId, { kind: 'create', values });
+        expect(preview).toMatchObject({ success: true, value: { add: ['verified', 'SE'], remove: ['waiting'] } });
+        expect(await createOverrides(server, [discordId], 'admin', values)).toBe(true);
+        expect(await assignGuildRoles(local.guild, discordId, { kind: 'override' })).toMatchObject(preview);
+        expect([...local.current.keys()]).toEqual(['verified', 'SE']);
+        expect(await assignGuildRoles(other.guild, discordId)).toMatchObject({ success: true, value: { desired: ['waiting'] } });
+        const saved = await findActiveOverride(server, discordId);
+        expect(await deleteOverride(saved!, 'admin')).toBe(true);
+        expect(await assignGuildRoles(local.guild, discordId, { kind: 'override' })).toMatchObject({
+            success: true,
+            value: { desired: ['waiting'], remove: ['verified', 'SE'] },
+        });
+        expect([...local.current.keys()]).toEqual(['waiting']);
+        expect(other.add).not.toHaveBeenCalled();
+        expect(other.remove).not.toHaveBeenCalled();
     });
 
     it('previews complementary overrides and revokes stale roles after a partial override is deleted', async () => {

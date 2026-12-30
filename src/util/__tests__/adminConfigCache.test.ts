@@ -16,6 +16,7 @@ describe('AdminConfigCache', () => {
         // Reset cache state before each test
         AdminConfigCache._resetCacheForTesting();
         jest.clearAllMocks();
+        mockAdminConfigModel.findOne.mockResolvedValue(null);
     });
 
     describe('getConfig', () => {
@@ -70,13 +71,11 @@ describe('AdminConfigCache', () => {
             expect(mockAdminConfigModel.findOne).toHaveBeenCalledTimes(1);
         });
 
-        it('should handle database errors gracefully', async () => {
-            mockAdminConfigModel.findOne.mockRejectedValue(new Error('Database error'));
-
-            const result = await AdminConfigCache.getConfig('testKey');
-
-            expect(result).toBeNull();
-            expect(mockLogger.error).toHaveBeenCalledWith(expect.any(Error), 'Failed to load admin configs from database');
+        it('does not assume an open rollout when loading the preview flag fails', async () => {
+            mockAdminConfigModel.findOne.mockRejectedValueOnce(new Error('Database error'));
+            const flag = AdminConfigCache.FLAGS.VERIFY_OVERRIDE_PREVIEW;
+            await expect(AdminConfigCache.getConfig(flag, 'false')).rejects.toThrow('Database error');
+            expect(await AdminConfigCache.getConfig(flag, 'false')).toBe('false');
         });
     });
 
@@ -118,8 +117,8 @@ describe('AdminConfigCache', () => {
 
             expect(mockAdminConfigModel.findOneAndUpdate).toHaveBeenCalledWith(
                 {},
-                { configs: expect.any(Map) },
-                { upsert: true, returnDocument: 'after' }
+                { $set: { 'configs.newKey': expect.objectContaining({ value: 'newValue' }) } },
+                { upsert: true }
             );
         });
 
@@ -297,23 +296,19 @@ describe('AdminConfigCache', () => {
     });
 
     describe('error handling', () => {
-        it('should handle database connection errors during load', async () => {
+        it('preserves the last known flags if a reload fails', async () => {
+            AdminConfigCache.updateCache({ configs: new Map([['preview', { value: 'true', updatedAt: new Date() }]]) });
             mockAdminConfigModel.findOne.mockRejectedValue(new Error('Connection failed'));
-
-            const result = await AdminConfigCache.getConfig('testKey');
-
-            expect(result).toBeNull();
-            expect(mockLogger.error).toHaveBeenCalledWith(expect.any(Error), 'Failed to load admin configs from database');
+            await expect(AdminConfigCache.reloadCache()).rejects.toThrow('Connection failed');
+            expect(await AdminConfigCache.getConfig('preview')).toBe('true');
         });
 
         it('should maintain cache consistency on database update failure', async () => {
+            AdminConfigCache.updateCache({ configs: new Map([['preview', { value: 'true', updatedAt: new Date() }]]) });
             mockAdminConfigModel.findOneAndUpdate.mockRejectedValue(new Error('Update failed'));
-
-            await expect(AdminConfigCache.setConfig('key', 'value')).rejects.toThrow();
-
-            // Cache should still contain the value even if database update failed
-            const result = await AdminConfigCache.getConfig('key');
-            expect(result).toBe('value');
+            await expect(AdminConfigCache.setConfig('preview', 'false')).rejects.toThrow();
+            await expect(AdminConfigCache.deleteConfig('preview')).rejects.toThrow();
+            expect(await AdminConfigCache.getConfig('preview')).toBe('true');
 
             expect(mockLogger.error).toHaveBeenCalledWith(expect.any(Error), 'Failed to update admin configs in database');
         });

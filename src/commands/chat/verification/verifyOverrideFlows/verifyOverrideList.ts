@@ -15,6 +15,7 @@ import type { VerificationOverride } from '#models/verificationOverride.model';
 import { listGuildOverrides } from '#services/verificationOverrides';
 import { logger } from '#util/logger';
 import { catchUnknownMessage } from '#util/message';
+import { overrideAccessError } from './verifyOverrideAccess';
 import { handleViewOverride } from './verifyOverrideView';
 
 const rowEmojis = ['🟪', '🟦', '🟨', '🟧', '🟩'];
@@ -24,12 +25,9 @@ export async function handleListOverrides(interaction: ChatInputCommandInteracti
     try {
         const overrides = await listGuildOverrides(guild.id);
         if (overrides.length === 0) {
-            const embed = new EmbedBuilder().setColor('Yellow').setTitle('No Verification Overrides Found')
-                .setDescription(`This server has no active verification overrides. Verification overrides are a feature that allows you to manually set the department and/or entrance year of user(s) for verification purposes. This can be used to fix data inaccuracies or to manually verify a user in this server.
-
-                Use ${inlineCode('/verifyoverride create')} to create your first override.`);
-
-            await interaction.editReply({ embeds: [embed] });
+            await interaction.editReply(
+                'No server overrides yet. Use `/verifyoverride create` to adjust a member’s department or entrance year.'
+            );
             return;
         }
 
@@ -52,7 +50,7 @@ export async function handleListOverrides(interaction: ChatInputCommandInteracti
 async function showOverrides(interaction: ChatInputCommandInteraction, guild: Guild, overrides: VerificationOverride[]) {
     const totalPages = Math.ceil(overrides.length / ITEMS_PER_PAGE);
     let page = 0;
-    const render = () => listPage(overrides, page, totalPages);
+    const render = () => listPage(guild, overrides, page, totalPages);
     const message = await interaction.editReply(render());
     const collector = message.createMessageComponentCollector({
         time: 1000 * 60 * 10, // 10 minutes
@@ -61,6 +59,12 @@ async function showOverrides(interaction: ChatInputCommandInteraction, guild: Gu
 
     collector.on('collect', async (i) => {
         try {
+            const error = await overrideAccessError(i);
+            if (error) {
+                await i.update({ content: error, embeds: [], components: [] });
+                collector.stop();
+                return;
+            }
             if (i.isButton()) {
                 const step = i.customId === 'verifyoverrideListPrev' ? -1 : 1;
                 page = (page + step + totalPages) % totalPages;
@@ -83,22 +87,23 @@ async function showOverrides(interaction: ChatInputCommandInteraction, guild: Gu
     });
 }
 
-function listPage(overrides: VerificationOverride[], page: number, totalPages: number) {
+function listPage(guild: Guild, overrides: VerificationOverride[], page: number, totalPages: number) {
     const start = page * ITEMS_PER_PAGE;
     const select = new StringSelectMenuBuilder()
         .setCustomId('verifyoverrideListSelect')
-        .setPlaceholder('Select a user to view their override details');
+        .setPlaceholder('Choose a member to view or delete an override');
     let description = '';
     for (const [index, override] of overrides.slice(start, start + ITEMS_PER_PAGE).entries()) {
         const number = start + index + 1;
-        const department = override.department || '<not overridden>';
-        const year = override.o365CreatedDate?.getUTCFullYear().toString() ?? '<not overridden>';
-        description += `**${number}.** <@${override.discordId}> (Discord ID: ${override.discordId})\n`;
+        const name = guild.members.cache.get(override.discordId)?.displayName || `User ${override.discordId}`;
+        const department = override.department || 'Unchanged';
+        const year = override.o365CreatedDate?.getUTCFullYear().toString() ?? 'Unchanged';
+        description += `**${number}.** <@${override.discordId}>\n`;
         description += `> Department: ${inlineCode(department)} | Year: ${inlineCode(year)}\n`;
         description += `> Created: <t:${Math.floor(override.createdAt.getTime() / 1000)}:R> by <@${override.createdBy}>\n\n`;
         select.addOptions(
             new StringSelectMenuOptionBuilder()
-                .setLabel(`${number}. User ${override.discordId}`)
+                .setLabel(`${number}. ${name}`)
                 .setValue(override.discordId)
                 .setDescription(`${year} | ${department}`.slice(0, 100))
                 .setEmoji(rowEmojis[index])
@@ -107,7 +112,7 @@ function listPage(overrides: VerificationOverride[], page: number, totalPages: n
 
     const embed = new EmbedBuilder()
         .setColor('Blue')
-        .setTitle(`Verification Overrides (${overrides.length} total)`)
+        .setTitle(`Server overrides (${overrides.length} total)`)
         .setFooter({ text: `Page ${page + 1} of ${totalPages}` })
         .setDescription(description);
     const components: ActionRowBuilder<StringSelectMenuBuilder | ButtonBuilder>[] = [

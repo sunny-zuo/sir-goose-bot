@@ -55,14 +55,16 @@ export class AdminConfigCache {
      * @param comment Optional comment describing the configuration
      */
     static async setConfig(key: string, value: string, comment?: string): Promise<void> {
+        await this.ensureCacheLoaded();
         const entry: AdminConfigEntry = {
             value,
             comment,
             updatedAt: new Date(),
         };
 
+        // Publish a rollout change only after it is durable. Leave other flags alone.
+        await this.updateDatabase({ $set: { [`configs.${key}`]: entry } });
         this._cache.set(key, entry);
-        await this.updateDatabase();
     }
 
     /**
@@ -70,17 +72,19 @@ export class AdminConfigCache {
      * @param key The configuration key to delete
      */
     static async deleteConfig(key: string): Promise<void> {
-        const exists = this._cache.delete(key);
-        if (exists) await this.updateDatabase();
+        await this.ensureCacheLoaded();
+        if (!this._cache.has(key)) return;
+        await this.updateDatabase({ $unset: { [`configs.${key}`]: 1 } });
+        this._cache.delete(key);
     }
 
     /**
      * Reloads the cache from the database
      */
     static async reloadCache(): Promise<void> {
-        this._cache.clear();
-        this._isLoaded = false;
-        await this.loadFromDatabase();
+        // A failed lookup must never look like a missing preview flag.
+        const config = await AdminConfigModel.findOne();
+        this.updateCache(config ?? { configs: new Map() });
     }
 
     /**
@@ -104,41 +108,13 @@ export class AdminConfigCache {
      */
     private static async ensureCacheLoaded(): Promise<void> {
         if (!this._isLoaded) {
-            await this.loadFromDatabase();
+            await this.reloadCache();
         }
     }
 
-    /**
-     * Loads configuration data from the database into cache
-     */
-    private static async loadFromDatabase(): Promise<void> {
+    private static async updateDatabase(change: { $set: Record<string, AdminConfigEntry> } | { $unset: Record<string, 1> }): Promise<void> {
         try {
-            const adminConfig = await AdminConfigModel.findOne();
-
-            if (adminConfig && adminConfig.configs) {
-                adminConfig.configs.forEach((entry, key) => {
-                    this._cache.set(key, entry);
-                });
-            }
-
-            this._isLoaded = true;
-        } catch (error) {
-            logger.error(error, 'Failed to load admin configs from database');
-            // keep cache as-is if database load fails
-        }
-    }
-
-    /**
-     * Updates the database with current cache contents
-     */
-    private static async updateDatabase(): Promise<void> {
-        try {
-            const configsMap = new Map<string, AdminConfigEntry>();
-            this._cache.forEach((entry, key) => {
-                configsMap.set(key, entry);
-            });
-
-            await AdminConfigModel.findOneAndUpdate({}, { configs: configsMap }, { upsert: true, returnDocument: 'after' });
+            await AdminConfigModel.findOneAndUpdate({}, change, { upsert: true });
         } catch (error) {
             logger.error(error, 'Failed to update admin configs in database');
             throw error;

@@ -2,6 +2,7 @@ import Client from '#src/Client';
 import { ChatCommand } from '../ChatCommand';
 import { GuildConfigCache } from '#util/guildConfigCache';
 import { AdminConfigCache } from '#util/adminConfigCache';
+import { logger } from '#util/logger';
 import { ChatInputCommandInteraction } from 'discord.js';
 
 export class Reload extends ChatCommand {
@@ -20,9 +21,13 @@ export class Reload extends ChatCommand {
     async execute(interaction: ChatInputCommandInteraction): Promise<void> {
         await interaction.deferReply();
 
-        // reload admin and guild configs
-        await GuildConfigCache.reloadCache();
-        await AdminConfigCache.reloadCache();
+        try {
+            await Promise.all([GuildConfigCache.reloadCache(), AdminConfigCache.reloadCache()]);
+        } catch (error) {
+            logger.error(error, 'Could not reload all settings');
+            await interaction.editReply('I couldn’t reload all settings. Check the logs and try again.');
+            return;
+        }
 
         await interaction.editReply({ content: 'All guild and admin settings have been successfully reloaded!' });
     }

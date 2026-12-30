@@ -2,8 +2,7 @@ import { VERIFICATION_ADMIN_PERMISSIONS } from '#util/constants';
 import { UserContextMenuCommandInteraction, PermissionsBitField } from 'discord.js';
 import Client from '#src/Client';
 import { UserContextMenuCommand } from './UserContextMenuCommand';
-import { beginOverride } from '#commands/chat/verification/verifyOverrideFlows/verifyOverrideAccess';
-import { handleCreateOverride } from '#commands/chat/verification/verifyOverrideFlows/verifyOverrideCreate';
+import { openOverrideForm } from '#commands/chat/verification/verifyOverrideFlows/verifyOverrideForm';
 
 export class CreateVerificationOverride extends UserContextMenuCommand {
     constructor(client: Client) {
@@ -17,6 +16,6 @@ export class CreateVerificationOverride extends UserContextMenuCommand {
     }
 
     async execute(interaction: UserContextMenuCommandInteraction): Promise<void> {
-        if (await beginOverride(interaction)) await handleCreateOverride(interaction, [interaction.targetUser]);
+        await openOverrideForm(interaction, { users: [interaction.targetUser], values: {} });
     }
 }
