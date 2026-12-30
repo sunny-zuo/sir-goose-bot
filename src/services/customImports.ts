@@ -11,6 +11,19 @@ export function lookupCustomImport(uwid: string): Readonly<CustomValues> | undef
     return imports.get(SHA256(uwid).toString());
 }
 
+// Parser excerpts can contain student IDs. Report only the location.
+function describeJsonError(source: string, message: string): string {
+    const location = /\(line (\d+) column (\d+)\)$/.exec(message);
+    if (location) return `Invalid JSON at line ${location[1]}, column ${location[2]}.`;
+
+    // Older V8 versions give a zero-based offset, or just indicate EOF.
+    const position = / in JSON at position (\d+)$/.exec(message);
+    if (!position && message !== 'Unexpected end of JSON input') return 'Invalid JSON. Check for missing quotes or trailing commas.';
+    const before = position ? source.slice(0, Number(position[1])) : source;
+    const lines = before.split(/\r\n?|\n/);
+    return `Invalid JSON at line ${lines.length}, column ${lines[lines.length - 1].length + 1}.`;
+}
+
 function readImport(directory: string, file: string): CustomFile {
     const invalid = (reason: string) => new Error(`Invalid custom verification import: ${file} — ${reason}`);
     const source = fs.readFileSync(path.join(directory, file), 'utf8');
@@ -18,10 +31,7 @@ function readImport(directory: string, file: string): CustomFile {
     try {
         data = JSON.parse(source);
     } catch (error) {
-        // Never log parser excerpts. They can contain student identifiers.
-        const location = /\(line (\d+) column (\d+)\)$/.exec(error.message);
-        if (location) throw invalid(`Invalid JSON at line ${location[1]}, column ${location[2]}.`);
-        throw invalid('Invalid JSON. Check for missing quotes or trailing commas.');
+        throw invalid(describeJsonError(source, error.message));
     }
 
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw invalid('Expected a JSON object.');
