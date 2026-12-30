@@ -1,5 +1,4 @@
 import { configuredRoles } from '#src/verification/roles';
-import { EventHandler } from './eventHandler';
 import Client from '#src/Client';
 import { Role } from 'discord.js';
 import { Modlog } from '#util/modlog';
@@ -8,13 +7,10 @@ import { logger } from '#util/logger';
 import ButtonRoleModel from '#models/buttonRole.model';
 import { updateRoleButton, roleButtonId, roleButtonRows } from '#util/messageComponents';
 
-export class RoleDeleteEventHandler implements EventHandler {
+export class RoleDeleteEventHandler {
     readonly eventName = 'roleDelete';
-    readonly client: Client;
 
-    constructor(client: Client) {
-        this.client = client;
-    }
+    constructor(readonly client: Client) {}
 
     async execute(deletedRole: Role): Promise<void> {
         await this.checkVerificationRules(deletedRole);

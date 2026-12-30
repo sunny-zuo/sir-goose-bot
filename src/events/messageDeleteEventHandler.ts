@@ -1,22 +1,14 @@
 import Client from '#src/Client';
-import { EventHandler } from './eventHandler';
-import { Message } from 'discord.js';
+import type { Message, PartialMessage } from 'discord.js';
 import ButtonRoleModel from '#models/buttonRole.model';
 import { logger } from '#util/logger';
 
-export class MessageDeleteEventHandler implements EventHandler {
+export class MessageDeleteEventHandler {
     readonly eventName = 'messageDelete';
-    readonly client: Client;
 
-    constructor(client: Client) {
-        this.client = client;
-    }
+    constructor(readonly client: Client) {}
 
-    async execute(message: Message): Promise<void> {
-        await this.cleanupButtonRoles(message);
-    }
-
-    async cleanupButtonRoles(message: Message): Promise<void> {
+    async execute(message: Message | PartialMessage): Promise<void> {
         if (!message.partial && (message.author !== this.client.user || message.components.length === 0)) return;
 
         const deleteResult = await ButtonRoleModel.deleteOne({ messageId: message.id });

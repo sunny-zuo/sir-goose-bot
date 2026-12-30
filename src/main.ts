@@ -12,9 +12,7 @@ const intents = [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMembers,
     GatewayIntentBits.GuildMessages,
-    GatewayIntentBits.GuildMessageReactions,
     GatewayIntentBits.DirectMessages,
-    GatewayIntentBits.DirectMessageReactions,
 ];
 const partials: Partials[] = [Partials.Channel, Partials.Message];
 const client = new Client({ intents: intents, partials: partials });

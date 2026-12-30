@@ -1,15 +1,11 @@
 import { MessageFlags, EmbedBuilder, Interaction, PermissionsBitField } from 'discord.js';
-import { EventHandler } from './eventHandler';
 import Client from '#src/Client';
 import { logger } from '#util/logger';
 
-export class MessageContextMenuCommandInteractionCreateEventHandler implements EventHandler {
+export class MessageContextMenuCommandInteractionCreateEventHandler {
     readonly eventName = 'interactionCreate';
-    readonly client: Client;
 
-    constructor(client: Client) {
-        this.client = client;
-    }
+    constructor(readonly client: Client) {}
 
     async execute(interaction: Interaction): Promise<void> {
         if (!interaction.isMessageContextMenuCommand()) return;

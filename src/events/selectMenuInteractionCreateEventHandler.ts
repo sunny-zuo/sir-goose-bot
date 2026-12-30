@@ -1,15 +1,11 @@
 import { Interaction } from 'discord.js';
-import { EventHandler } from './eventHandler';
 import Client from '../Client';
 import { logger } from '#util/logger';
 
-export class SelectMenuInteractionCreateEventHandler implements EventHandler {
+export class SelectMenuInteractionCreateEventHandler {
     readonly eventName = 'interactionCreate';
-    readonly client: Client;
 
-    constructor(client: Client) {
-        this.client = client;
-    }
+    constructor(readonly client: Client) {}
 
     // eslint-disable-next-line @typescript-eslint/require-await
     async execute(interaction: Interaction): Promise<void> {

@@ -1,20 +1,16 @@
 import { MessageFlags, EmbedBuilder, Interaction, PermissionsBitField } from 'discord.js';
-import { EventHandler } from './eventHandler';
 import Client from '#src/Client';
 import { logger } from '#util/logger';
 
-export class ChatInputCommandInteractionCreateEventHandler implements EventHandler {
+export class ChatInputCommandInteractionCreateEventHandler {
     readonly eventName = 'interactionCreate';
-    readonly client: Client;
     readonly unknownErrorEmbed = new EmbedBuilder()
         .setDescription(
             'An unexpected error occured. Please try again or ask for help in the [support server](https://discord.gg/KHByMmrrw2).'
         )
         .setColor('Red');
 
-    constructor(client: Client) {
-        this.client = client;
-    }
+    constructor(readonly client: Client) {}
 
     async execute(interaction: Interaction): Promise<void> {
         if (!interaction.isChatInputCommand()) return;

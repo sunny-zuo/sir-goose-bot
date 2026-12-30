@@ -1,18 +1,14 @@
 import { MessageFlags, Collection, Interaction, EmbedBuilder } from 'discord.js';
-import { EventHandler } from './eventHandler';
 import ButtonInteractionHandlers from '../interactions/button';
 import { ButtonInteractionHandler } from '../interactions/button/buttonInteractionHandler';
 import Client from '#src/Client';
 import { logger } from '#util/logger';
 
-export class ButtonInteractionCreateEventHandler implements EventHandler {
+export class ButtonInteractionCreateEventHandler {
     readonly eventName = 'interactionCreate';
-    readonly client: Client;
     readonly buttonInteractionHandlers = new Collection<string, ButtonInteractionHandler>();
 
-    constructor(client: Client) {
-        this.client = client;
-
+    constructor(readonly client: Client) {
         for (const InteractionHandler of ButtonInteractionHandlers) {
             const interactionHandler = new InteractionHandler(client);
             this.buttonInteractionHandlers.set(interactionHandler.customId, interactionHandler);

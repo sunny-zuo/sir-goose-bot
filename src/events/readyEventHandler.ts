@@ -1,4 +1,3 @@
-import { EventHandler } from './eventHandler';
 import Client from '#src/Client';
 import { AdminConfigCache } from '#util/adminConfigCache';
 import { logger } from '#util/logger';
@@ -7,13 +6,10 @@ import express from 'express';
 import { ActivityType, Events } from 'discord.js';
 import { GuildConfigCache } from '#util/guildConfigCache';
 
-export class ReadyEventHandler implements EventHandler {
+export class ReadyEventHandler {
     readonly eventName = Events.ClientReady;
-    readonly client: Client;
 
-    constructor(client: Client) {
-        this.client = client;
-    }
+    constructor(readonly client: Client) {}
 
     async execute(): Promise<void> {
         const client = this.client;

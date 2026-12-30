@@ -1,5 +1,4 @@
 import { configuredRoles } from '#src/verification/roles';
-import { EventHandler } from './eventHandler';
 import Client from '#src/Client';
 import { Role, inlineCode } from 'discord.js';
 import { Modlog } from '#util/modlog';
@@ -9,13 +8,10 @@ import { logger } from '#util/logger';
 import { roleButtonRows, roleButtonId, updateRoleButton } from '#util/messageComponents';
 import { RoleCreateEventHandler } from './roleCreateEventHandler';
 
-export class RoleUpdateEventHandler implements EventHandler {
+export class RoleUpdateEventHandler {
     readonly eventName = 'roleUpdate';
-    readonly client: Client;
 
-    constructor(client: Client) {
-        this.client = client;
-    }
+    constructor(readonly client: Client) {}
 
     async execute(oldRole: Role, newRole: Role): Promise<void> {
         await this.updateVerificationRules(oldRole, newRole);

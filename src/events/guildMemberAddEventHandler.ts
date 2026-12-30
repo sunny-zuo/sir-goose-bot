@@ -1,16 +1,12 @@
 import { GuildMember, EmbedBuilder, RESTJSONErrorCodes, inlineCode } from 'discord.js';
 import Client from '#src/Client';
 import { assignGuildRoles } from '#services/roleAssignmentService';
-import { EventHandler } from './eventHandler';
 import { logger } from '#util/logger';
 
-export class GuildMemberAddEventHandler implements EventHandler {
+export class GuildMemberAddEventHandler {
     readonly eventName = 'guildMemberAdd';
-    readonly client: Client;
 
-    constructor(client: Client) {
-        this.client = client;
-    }
+    constructor(readonly client: Client) {}
 
     async execute(member: GuildMember): Promise<void> {
         logger.info({ event: { name: this.eventName }, guild: { id: member.guild.id }, member: { id: member.id } });

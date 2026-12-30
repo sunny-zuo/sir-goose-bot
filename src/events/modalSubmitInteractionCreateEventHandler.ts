@@ -1,18 +1,14 @@
 import { MessageFlags, Collection, EmbedBuilder, inlineCode, Interaction } from 'discord.js';
-import { EventHandler } from './eventHandler';
 import Client from '#src/Client';
 import { logger } from '#util/logger';
 import ModalSubmitInteractionHandlers from '../interactions/modal';
 import { ModalSubmitInteractionHandler } from '../interactions/modal/modalInteractionHandler';
 
-export class ModalSubmitInteractionCreateEventHandler implements EventHandler {
+export class ModalSubmitInteractionCreateEventHandler {
     readonly eventName = 'interactionCreate';
-    readonly client: Client;
     readonly modalSubmitInteractionHandlers = new Collection<string, ModalSubmitInteractionHandler>();
 
-    constructor(client: Client) {
-        this.client = client;
-
+    constructor(readonly client: Client) {
         for (const InteractionHandler of ModalSubmitInteractionHandlers) {
             const interactionHandler = new InteractionHandler(client);
             this.modalSubmitInteractionHandlers.set(interactionHandler.customId, interactionHandler);
