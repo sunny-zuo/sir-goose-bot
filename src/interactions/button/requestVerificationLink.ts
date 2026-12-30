@@ -8,7 +8,7 @@ export class RequestVerificationLink implements ButtonInteractionHandler {
     readonly client: Client;
     readonly customId = 'requestVerificationLink';
     readonly cooldown: Cooldown;
-    readonly limitMessage = `You've been rate-limited from requesting verification links for 10 minutes. You likely don't need to request another verification link - older ones remain valid. Please message an admin if you have any issues with verification.`;
+    readonly limitMessage = 'Check your DMs for the most recent verification link. If you need a new one, try again in a few minutes.';
 
     constructor(client: Client) {
         this.client = client;

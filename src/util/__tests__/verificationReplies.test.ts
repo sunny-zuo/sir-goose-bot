@@ -1,8 +1,8 @@
 import { Modlog } from '#util/modlog';
 import { VERIFICATION_GUIDE_URL } from '#util/constants';
 import { GuildMemberAddEventHandler } from '#src/events/guildMemberAddEventHandler';
-import type { GuildMember } from 'discord.js';
-import type { ChatInputCommandInteraction } from 'discord.js';
+import { ButtonInteractionCreateEventHandler } from '#src/events/buttonInteractionCreateEventHandler';
+import { ButtonInteraction, ChatInputCommandInteraction, GuildMember, MessageFlags } from 'discord.js';
 import type Client from '#src/Client';
 import * as roles from '#services/roleAssignmentService';
 import { sendVerificationReplies } from '#util/verification';
@@ -136,7 +136,7 @@ describe('a linked student running /verify in DMs', () => {
     });
 });
 
-it.each([true, false])('requests a link when the server member needs a profile (DMs enabled = %s)', async (canSend) => {
+it.each([true, false])('handles a previously posted server verification button (DMs enabled = %s)', async (canSend) => {
     const env = process.env;
     process.env = { ...env, SERVER_URI: 'https://example.com' };
     try {
@@ -144,7 +144,12 @@ it.each([true, false])('requests a link when the server member needs a profile (
         jest.spyOn(Modlog, 'logUserAction').mockResolvedValue(undefined);
         const { interaction, send, response } = request();
         if (!canSend) send.mockRejectedValueOnce(new Error('DMs disabled'));
-        await sendVerificationReplies(client, interaction);
+
+        // This ID is embedded in messages that admins have already posted.
+        const buttons = new ButtonInteractionCreateEventHandler(client).buttonInteractionHandlers;
+        const deferReply = jest.fn();
+        await buttons.get('requestVerificationLink')!.execute({ ...interaction, deferReply } as unknown as ButtonInteraction);
+        expect(deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
         expect(sync).toHaveBeenCalledWith(interaction.guild, interaction.user.id, { kind: 'verify' });
         expect(UserModel.updateOne).toHaveBeenCalledWith(
             { discordId: 'student' },
