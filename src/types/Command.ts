@@ -60,14 +60,4 @@ export interface ContextMenuCommandOptions {
 }
 
 export type Category =
-    | 'Admin'
-    | 'Fun'
-    | 'General'
-    | 'Info'
-    | 'Message'
-    | 'Moderation'
-    | 'Owner'
-    | 'User'
-    | 'Utility'
-    | 'UWaterloo'
-    | 'Verification';
+    'Admin' | 'Fun' | 'General' | 'Info' | 'Message' | 'Moderation' | 'Owner' | 'User' | 'Utility' | 'UWaterloo' | 'Verification';

@@ -1,32 +1,26 @@
-import { AES } from 'crypto-js';
+import { issueVerificationLink } from '#services/verificationLinks';
 import {
     ButtonInteraction,
-    InteractionReplyOptions,
     ActionRowBuilder,
     ButtonBuilder,
     EmbedBuilder,
-    MessageReplyOptions,
-    User,
     ButtonStyle,
-    inlineCode,
+    MessageFlags,
+    PermissionsBitField,
     ChatInputCommandInteraction,
 } from 'discord.js';
 import UserModel from '#models/user.model';
 import Client from '#src/Client';
 import { assignAllRoles, assignGuildRoles } from '#services/roleAssignmentService';
 import { verifiedProfile } from '#services/verificationIdentity';
-import { describeProblem, memberSyncSummary, roleMentions } from './roleMessages';
+import { GuildConfigCache } from './guildConfigCache';
+import { describeProblem, memberSyncSummary, roleMentions, verificationSetupHint } from './roleMessages';
 import { Modlog } from './modlog';
 import { logger } from '#util/logger';
 
-export function getVerificationResponse(user: User, isReverify = false): InteractionReplyOptions & MessageReplyOptions {
-    if (!process.env.AES_PASSPHRASE || !process.env.SERVER_URI) {
-        throw new Error('Verification URL settings are unset');
-    }
-
-    const encodedUserId = AES.encrypt(`${user.id}-sebot`, process.env.AES_PASSPHRASE).toString().replace(/\//g, '_').replace(/\+/g, '-');
+function verificationResponse(url: string, isReverify: boolean) {
     const button = new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder().setLabel('Verify').setStyle(ButtonStyle.Link).setURL(`${process.env.SERVER_URI}/verify/${encodedUserId}`),
+        new ButtonBuilder().setLabel('Verify').setStyle(ButtonStyle.Link).setURL(url),
         new ButtonBuilder().setCustomId('verificationLearnMore').setLabel('Learn More').setStyle(ButtonStyle.Secondary)
     );
 
@@ -34,16 +28,47 @@ export function getVerificationResponse(user: User, isReverify = false): Interac
         .setTitle('Verification Link')
         .setColor('Blue')
         .setDescription(
-            `Click the button below and login with your UWaterloo account to ${isReverify ? 'reverify' : 'verify'}.
-                        
-                Authorization allows us to read your profile information to confirm that you are/were a UW student, and you can revoke this permission at any time.
-                If you run into issues, message the server admins or [join the support server](https://discord.gg/KHByMmrrw2) for help!`
+            [
+                `Sign in with your UWaterloo account to ${isReverify ? 'reverify' : 'verify'}.`,
+                'Keep this link private.',
+                'Sir Goose reads your profile to confirm you are or were a Waterloo student. You can revoke access at any time.',
+                'Need help? Message the server admins or [join the support server](https://discord.gg/KHByMmrrw2).',
+            ].join('\n\n')
         );
 
     return { embeds: [embed], components: [button] };
 }
 
-export async function sendVerificationReplies(client: Client, interaction: ChatInputCommandInteraction | ButtonInteraction): Promise<void> {
+type VerificationInteraction = ChatInputCommandInteraction | ButtonInteraction;
+
+// Every entry point, including existing server buttons, must have a private reply before issuing a link.
+export async function sendVerificationReplies(
+    client: Client,
+    interaction: VerificationInteraction,
+    command: 'verify' | 'reverify' = 'verify'
+): Promise<void> {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    try {
+        if (interaction.guild && (await GuildConfigCache.fetchConfig(interaction.guild.id)).enableVerification === false) {
+            const hint = interaction.memberPermissions?.has(PermissionsBitField.Flags.ManageGuild) ? `\n${verificationSetupHint}` : '';
+            const embed = new EmbedBuilder().setDescription(`This server does not have verification enabled.${hint}`).setColor('Yellow');
+            await interaction.editReply({ embeds: [embed] });
+            return;
+        }
+        if (command === 'reverify') await sendVerificationLink(interaction, true);
+        else await syncOrRequestLink(client, interaction);
+    } catch (error) {
+        // Discord errors can include the original request body and its private URL.
+        logger.error({ error: error instanceof Error ? error.name : 'Unknown error' }, 'Could not complete verification request');
+        const embed = new EmbedBuilder()
+            .setTitle('Verification temporarily unavailable')
+            .setDescription(`Please try \`/${command}\` again in a few minutes.`)
+            .setColor('Orange');
+        await interaction.editReply({ embeds: [embed], components: [] });
+    }
+}
+
+async function syncOrRequestLink(client: Client, interaction: VerificationInteraction): Promise<void> {
     const discordUser = interaction.user;
     const embed = new EmbedBuilder().setColor('Green').setTimestamp();
     if (interaction.guild) {
@@ -89,38 +114,48 @@ export async function sendVerificationReplies(client: Client, interaction: ChatI
     await interaction.editReply({ embeds: [embed] });
 }
 
-export async function sendVerificationLink(interaction: ChatInputCommandInteraction | ButtonInteraction, isReverify = false) {
-    const discordUser = interaction.user;
-    const verifyReply = getVerificationResponse(discordUser, isReverify);
-    await UserModel.updateOne(
-        { discordId: discordUser.id },
-        {
-            $set: { verifyRequestedAt: new Date(), verifyRequestedServerId: interaction.guild?.id ?? '-1' },
-            $setOnInsert: { verified: false },
-        },
-        { upsert: true }
-    );
+// Overlapping commands can otherwise deliver an already-replaced link last.
+// Share only the current delivery. A later request should issue a fresh link.
+const deliveries = new Map<string, { reply: ReturnType<typeof deliverLink>; pending: number }>();
 
-    if (!interaction.guild) {
-        await interaction.editReply(verifyReply);
-        return;
-    }
+async function deliverLink(interaction: VerificationInteraction, isReverify: boolean) {
+    const url = await issueVerificationLink(interaction.user.id, interaction.guild?.id);
+    const reply = verificationResponse(url, isReverify);
+    if (!interaction.guild) return reply;
+
     try {
-        await discordUser.send(verifyReply);
+        await interaction.user.send(reply);
     } catch {
-        const embed = new EmbedBuilder()
-            .setTitle('Unable to send verification link')
-            .setColor('Red')
-            .setDescription(`Please DM me with ${inlineCode(isReverify ? '/reverify' : '/verify')} to request a link.`);
-        await interaction.editReply({ embeds: [embed] });
-        return;
+        return reply;
     }
+
     const embed = new EmbedBuilder()
         .setTitle('Verification link sent')
         .setColor('Blue')
         .setDescription("I've sent you a verification link. Please check your DMs!");
-    await interaction.editReply({ embeds: [embed] });
-    await Modlog.logUserAction(interaction.guild, discordUser, `${discordUser} requested a verification link.`, 'Blue').catch((error) =>
-        logger.warn(error, 'Could not log verification request')
-    );
+    return { embeds: [embed] };
+}
+
+async function sendVerificationLink(interaction: VerificationInteraction, isReverify = false) {
+    const { user, guild } = interaction;
+    if (!interaction.ephemeral) throw new Error('Expected a private verification reply');
+
+    let delivery = deliveries.get(user.id);
+    if (!delivery) {
+        delivery = { reply: deliverLink(interaction, isReverify), pending: 0 };
+        deliveries.set(user.id, delivery);
+    }
+    delivery.pending++;
+    try {
+        await interaction.editReply(await delivery.reply);
+    } finally {
+        delivery.pending--;
+        if (delivery.pending === 0) deliveries.delete(user.id);
+    }
+
+    if (guild) {
+        await Modlog.logUserAction(guild, user, `${user} requested a verification link.`, 'Blue').catch((error) =>
+            logger.warn(error, 'Could not log verification request')
+        );
+    }
 }

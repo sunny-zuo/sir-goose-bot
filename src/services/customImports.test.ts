@@ -1,5 +1,4 @@
 import path from 'path';
-import { SHA256 } from 'crypto-js';
 import { loadCustomImports, lookupCustomImport } from './customImports';
 
 const mockFiles = new Map<string, string>();
@@ -10,7 +9,13 @@ jest.mock('fs', () => ({
 jest.mock('#util/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn() } }));
 
 const plain = { type: 'uwid', ids: ['student'], department: 'SE', entranceYear: 2021 };
-const hashed = { type: 'hash', ids: [SHA256('student').toString()], department: 'CS', entranceYear: 2022 };
+// A pre-existing CryptoJS SHA-256 import for "student".
+const hashed = {
+    type: 'hash',
+    ids: ['264c8c381bf16c982a4e59b0dd4c6f7808c51a05f64c35db42cc78a2a72875bb'],
+    department: 'CS',
+    entranceYear: 2022,
+};
 
 beforeEach(() => {
     mockFiles.clear();
@@ -29,6 +34,7 @@ it('combines hashed and plain imports in stable filename order even after reload
 it.each([
     ['{"ids": ["sensitive identifier"', 'Invalid JSON at line 1, column 32.'],
     ['{\r\n  "type": "uwid",\r\n  "ids": ["sensitive identifier"]\r\n  "type": "uwid"\r\n}', 'Invalid JSON at line 4, column 3.'],
+    ['{"ids":["sensitive identifier",]}', 'Invalid JSON. Check for missing quotes or trailing commas.'],
     ['null', 'Expected a JSON object.'],
     ['[]', 'Expected a JSON object.'],
     ['{"type":"other","ids":[]}', 'type must be "uwid" or "hash".'],
@@ -43,13 +49,6 @@ it.each([
     mockFiles.set('invalid.json', invalid);
     expect(loadCustomImports).toThrow(new Error('Invalid custom verification import: invalid.json — ' + reason));
     expect(lookupCustomImport('student')).toEqual({ departments: ['SE', 'CS'], entranceYear: 2022 });
-});
-
-it('keeps trailing-comma diagnostics private whether the parser supplies a position or a source excerpt', () => {
-    mockFiles.set('invalid.json', '{"ids":["sensitive identifier",]}');
-    expect(loadCustomImports).toThrow(
-        /^Invalid custom verification import: invalid\.json — Invalid JSON(?: at line 1, column 32\.|\. Check for missing quotes or trailing commas\.)$/
-    );
 });
 
 it('accepts uppercase hash text and whitespace without silently missing the same student', () => {

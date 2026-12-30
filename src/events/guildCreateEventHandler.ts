@@ -1,15 +1,11 @@
-import { EventHandler } from './eventHandler';
 import Client from '#src/Client';
 import { logger } from '#util/logger';
 import { AuditLogEvent, Guild } from 'discord.js';
 
-export class GuildCreateEventHandler implements EventHandler {
+export class GuildCreateEventHandler {
     readonly eventName = 'guildCreate';
-    readonly client: Client;
 
-    constructor(client: Client) {
-        this.client = client;
-    }
+    constructor(readonly client: Client) {}
 
     async execute(guild: Guild): Promise<void> {
         let botInviter;
@@ -21,7 +17,7 @@ export class GuildCreateEventHandler implements EventHandler {
             if (log && log.target && log.target.id === this.client.user?.id) {
                 botInviter = log.executor;
             }
-        } catch (e) {}
+        } catch {}
 
         logger.info({
             event: { name: this.eventName, guild: { id: guild.id, name: guild.name }, user: { id: botInviter?.id ?? 'unknown' } },

@@ -1,18 +1,14 @@
-import { Collection, EmbedBuilder, inlineCode, Interaction } from 'discord.js';
-import { EventHandler } from './eventHandler';
+import { MessageFlags, Collection, EmbedBuilder, inlineCode, Interaction } from 'discord.js';
 import Client from '#src/Client';
 import { logger } from '#util/logger';
 import ModalSubmitInteractionHandlers from '../interactions/modal';
 import { ModalSubmitInteractionHandler } from '../interactions/modal/modalInteractionHandler';
 
-export class ModalSubmitInteractionCreateEventHandler implements EventHandler {
+export class ModalSubmitInteractionCreateEventHandler {
     readonly eventName = 'interactionCreate';
-    readonly client: Client;
     readonly modalSubmitInteractionHandlers = new Collection<string, ModalSubmitInteractionHandler>();
 
-    constructor(client: Client) {
-        this.client = client;
-
+    constructor(readonly client: Client) {
         for (const InteractionHandler of ModalSubmitInteractionHandlers) {
             const interactionHandler = new InteractionHandler(client);
             this.modalSubmitInteractionHandlers.set(interactionHandler.customId, interactionHandler);
@@ -44,7 +40,7 @@ export class ModalSubmitInteractionCreateEventHandler implements EventHandler {
                     if (missingPerms == undefined) {
                         await interaction.reply({
                             embeds: [new EmbedBuilder().setColor('Red').setDescription(`This modal can only be used in guilds.`)],
-                            ephemeral: true,
+                            flags: MessageFlags.Ephemeral,
                         });
                         logger.warn(
                             {
@@ -66,7 +62,7 @@ export class ModalSubmitInteractionCreateEventHandler implements EventHandler {
                                             .join(', ')}`
                                     ),
                             ],
-                            ephemeral: true,
+                            flags: MessageFlags.Ephemeral,
                         });
                         return;
                     }

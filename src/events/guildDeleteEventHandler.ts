@@ -1,15 +1,11 @@
-import { EventHandler } from './eventHandler';
 import Client from '#src/Client';
 import { logger } from '#util/logger';
 import { Guild } from 'discord.js';
 
-export class GuildDeleteEventHandler implements EventHandler {
+export class GuildDeleteEventHandler {
     readonly eventName = 'guildDelete';
-    readonly client: Client;
 
-    constructor(client: Client) {
-        this.client = client;
-    }
+    constructor(readonly client: Client) {}
 
     // eslint-disable-next-line @typescript-eslint/require-await
     async execute(guild: Guild): Promise<void> {

@@ -15,9 +15,8 @@ import { configuredRoles } from '#src/verification/roles';
 import { GuildConfigCache } from '#util/guildConfigCache';
 import { logger } from '#util/logger';
 import { Modlog } from '#util/modlog';
-import { EventHandler } from './eventHandler';
 
-export class RoleCreateEventHandler implements EventHandler {
+export class RoleCreateEventHandler {
     readonly eventName = 'roleCreate';
 
     constructor(readonly client: Client) {}

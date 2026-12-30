@@ -10,50 +10,26 @@ import Discord, {
 import { ChatCommand } from './commands/chat/ChatCommand';
 import { MessageContextMenuCommand } from './commands/contextMenu/message/MessageContextMenuCommand';
 import { UserContextMenuCommand } from './commands/contextMenu/user/UserContextMenuCommand';
-import Events from './events';
+import { registerEvents } from './events';
 import ChatCommands from './commands/chat';
 import MessageContextMenuCommands from './commands/contextMenu/message';
 import UserContextMenuCommands from './commands/contextMenu/user';
 import { logger } from '#util/logger';
-import { WebApp } from './web/app';
 
 export default class Client extends Discord.Client {
     chatCommands: Collection<string, ChatCommand>;
     messageContextMenuCommands: Collection<string, MessageContextMenuCommand>;
     userContextMenuCommands: Collection<string, UserContextMenuCommand>;
-    webApp: WebApp;
 
     constructor(options: ClientOptions) {
         super(options);
-
-        this.webApp = new WebApp(this);
 
         this.chatCommands = new Collection<string, ChatCommand>();
         this.messageContextMenuCommands = new Collection<string, MessageContextMenuCommand>();
         this.userContextMenuCommands = new Collection<string, UserContextMenuCommand>();
 
-        this.loadEvents();
+        registerEvents(this);
         this.loadCommands();
-    }
-
-    loadEvents(): void {
-        for (const Event of Events) {
-            try {
-                const eventHandler = new Event(this);
-                logger.info({ event: { name: eventHandler.eventName } }, `Registering event: ${eventHandler.eventName}`);
-
-                super.on(eventHandler.eventName, async (...args) => {
-                    try {
-                        // @ts-expect-error - since events have varying parameters, we just trust that the event handler has the correct types
-                        await eventHandler.execute(...args);
-                    } catch (e) {
-                        logger.error(e, `Error from event handler for event "${eventHandler.eventName}"`);
-                    }
-                });
-            } catch (e) {
-                logger.error(e, e.message);
-            }
-        }
     }
 
     loadCommands(): void {

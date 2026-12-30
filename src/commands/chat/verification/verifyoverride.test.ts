@@ -1,3 +1,4 @@
+import { MessageFlags } from 'discord.js';
 import type { ChatInputCommandInteraction, CommandInteractionOptionResolver, UserContextMenuCommandInteraction } from 'discord.js';
 import type Client from '#src/Client';
 import { CreateVerificationOverride } from '#commands/contextMenu/user/createVerificationOverride';
@@ -43,7 +44,7 @@ describe.each(['slash command', 'member menu'])('override access via the %s', (e
         }
 
         expect(interaction.deferReply).toHaveBeenCalledTimes(1);
-        expect(interaction.deferReply).toHaveBeenCalledWith({ ephemeral: true });
+        expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
         if (error) {
             expect(interaction.editReply.mock.calls[0][0].embeds[0].toJSON().description).toContain(error);
             expect(create).not.toHaveBeenCalled();

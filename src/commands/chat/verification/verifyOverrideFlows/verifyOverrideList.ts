@@ -1,4 +1,5 @@
 import {
+    MessageFlags,
     ChatInputCommandInteraction,
     ActionRowBuilder,
     ButtonBuilder,
@@ -73,7 +74,7 @@ async function showOverrides(interaction: ChatInputCommandInteraction, guild: Gu
                 .setColor('Red')
                 .setDescription('An error occurred while processing your request. Please try again.');
             if (i.deferred) await i.editReply({ embeds: [embed] }).catch(catchUnknownMessage);
-            else await i.reply({ embeds: [embed], ephemeral: true }).catch(catchUnknownMessage);
+            else await i.reply({ embeds: [embed], flags: MessageFlags.Ephemeral }).catch(catchUnknownMessage);
         }
     });
 
@@ -124,7 +125,7 @@ function listPage(overrides: VerificationOverride[], page: number, totalPages: n
 }
 
 async function handleUserSelection(interaction: StringSelectMenuInteraction, guild: Guild): Promise<void> {
-    await interaction.deferReply({ ephemeral: true });
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
     const selectedUserId = interaction.values[0];
 

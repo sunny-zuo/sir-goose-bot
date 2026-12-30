@@ -1,4 +1,5 @@
 import {
+    MessageFlags,
     ComponentType,
     Guild,
     Message,
@@ -68,7 +69,7 @@ export class OverviewView {
             else {
                 i.reply({
                     embeds: [new EmbedBuilder().setDescription("This dropdown isn't for you!").setColor('Red')],
-                    ephemeral: true,
+                    flags: MessageFlags.Ephemeral,
                 }).catch((e) => logger.error(e, e.message));
                 return false;
             }

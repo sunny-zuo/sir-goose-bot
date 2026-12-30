@@ -1,4 +1,5 @@
 import {
+    MessageFlags,
     ApplicationCommandOption,
     ApplicationCommandOptionType,
     ChatInputCommandInteraction,
@@ -96,7 +97,7 @@ export class GlobalOverride extends ChatCommand {
         interaction: ChatInputCommandInteraction,
         args: Omit<CommandInteractionOptionResolver, 'getMessage' | 'getFocused'>
     ): Promise<void> {
-        await interaction.deferReply({ ephemeral: true });
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
         const subcommand = args.getSubcommand();
         try {
@@ -120,7 +121,7 @@ export class GlobalOverride extends ChatCommand {
 
             await interaction.followUp({
                 embeds: [new EmbedBuilder().setColor('Red').setDescription(`Unexpected Error: ${errorMessage}`)],
-                ephemeral: true,
+                flags: MessageFlags.Ephemeral,
             });
         }
     }

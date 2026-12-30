@@ -1,10 +1,13 @@
-import 'dotenv/config';
+import { once } from 'node:events';
 import mongoose from 'mongoose';
-import { GatewayIntentBits, Partials } from 'discord.js';
+import { Events, GatewayIntentBits, Partials } from 'discord.js';
 import Client from './Client';
+import { startMetricsServer, startWebApp } from './web/app';
+import { verificationSettings } from './services/verificationSettings';
+import UserModel from '#models/user.model';
 import { loadCustomImports } from './services/customImports';
 import { logger } from '#util/logger';
-import { register, collectDefaultMetrics } from 'prom-client';
+import { register, collectDefaultMetrics } from '@prometheus-io/client';
 
 mongoose.set('strictQuery', false);
 
@@ -12,9 +15,7 @@ const intents = [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMembers,
     GatewayIntentBits.GuildMessages,
-    GatewayIntentBits.GuildMessageReactions,
     GatewayIntentBits.DirectMessages,
-    GatewayIntentBits.DirectMessageReactions,
 ];
 const partials: Partials[] = [Partials.Channel, Partials.Message];
 const client = new Client({ intents: intents, partials: partials });
@@ -25,23 +26,24 @@ async function init(): Promise<void> {
     register.setDefaultLabels({ app: 'sir-goose-bot' });
     collectDefaultMetrics({ register, prefix: 'sir_goose_bot_' });
 
-    await mongoose
-        .connect(`${process.env.MONGO_URI}`)
-        .then(() => {
-            logger.info('Successfully connected to MongoDB database');
-        })
-        .catch((e) => {
-            logger.error(e, e.message);
-        });
+    if (!process.env.MONGO_URI) throw new Error('MONGO_URI is required');
+    await mongoose.connect(process.env.MONGO_URI);
+    await UserModel.init();
+    logger.info('Successfully connected to MongoDB database');
 
     loadCustomImports();
+    if (!verificationSettings()) {
+        logger.warn('Cannot issue new verification links. Check SERVER_URI, TENANT_ID, CLIENT_ID and CLIENT_SECRET.');
+    }
 
-    await client.login(process.env.DISCORD_TOKEN);
+    // Keep the listener on the startup path so a bind error reaches the fatal error handler.
+    await Promise.all([once(client, Events.ClientReady), client.login(process.env.DISCORD_TOKEN)]);
+    await startWebApp(client, { port: Number(process.env.PORT || 5000) });
+    startMetricsServer();
 }
 
+let isShuttingDown = false;
 async function shutdown(signal: NodeJS.Signals): Promise<void> {
-    let isShuttingDown = false;
-
     if (isShuttingDown) return;
     isShuttingDown = true;
 

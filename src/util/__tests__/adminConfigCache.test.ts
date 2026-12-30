@@ -1,11 +1,14 @@
 import { AdminConfigCache } from '../adminConfigCache';
-import AdminConfigModel, { AdminConfig } from '#models/adminConfig.model';
+import type { AdminConfig } from '#models/adminConfig.model';
 import { logger } from '#util/logger';
 
 // Mock the AdminConfigModel and logger
-jest.mock('#models/adminConfig.model');
-jest.mock('#util/logger');
-const mockAdminConfigModel = AdminConfigModel as jest.Mocked<typeof AdminConfigModel>;
+jest.mock('#models/adminConfig.model', () => ({ findOne: jest.fn(), findOneAndUpdate: jest.fn() }));
+jest.mock('#util/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn() } }));
+const mockAdminConfigModel = jest.requireMock<{
+    findOne: jest.Mock<Promise<AdminConfig | null>>;
+    findOneAndUpdate: jest.Mock<Promise<AdminConfig | null>>;
+}>('#models/adminConfig.model');
 const mockLogger = logger as jest.Mocked<typeof logger>;
 
 describe('AdminConfigCache', () => {
@@ -116,7 +119,7 @@ describe('AdminConfigCache', () => {
             expect(mockAdminConfigModel.findOneAndUpdate).toHaveBeenCalledWith(
                 {},
                 { configs: expect.any(Map) },
-                { upsert: true, new: true }
+                { upsert: true, returnDocument: 'after' }
             );
         });
 

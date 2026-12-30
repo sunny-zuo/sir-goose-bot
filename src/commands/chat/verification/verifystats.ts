@@ -77,7 +77,7 @@ export class VerifyStats extends ChatCommand {
             .setTimestamp();
 
         const guildIconURL = guild.iconURL();
-        guildIconURL ? embed.setThumbnail(guildIconURL) : null;
+        if (guildIconURL) embed.setThumbnail(guildIconURL);
 
         await interaction.editReply({ embeds: [embed] });
     }

@@ -1,5 +1,5 @@
 import { connect, connection } from 'mongoose';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { MongoMemoryServer } from 'mongodb-memory-server-core';
 import AdminConfigModel, { AdminConfigEntry } from '../adminConfig.model';
 
 describe('AdminConfig Model', () => {
@@ -9,7 +9,7 @@ describe('AdminConfig Model', () => {
         mongoServer = await MongoMemoryServer.create();
         const mongoUri = mongoServer.getUri();
         await connect(mongoUri);
-    });
+    }, 60000);
 
     afterAll(async () => {
         await connection.dropDatabase();

@@ -11,8 +11,7 @@ export type IdentitySources = {
 };
 
 export type Identity =
-    | { readonly kind: 'unverified' }
-    | { readonly kind: 'verified'; readonly departments: readonly string[]; readonly entranceYear: number };
+    { readonly kind: 'unverified' } | { readonly kind: 'verified'; readonly departments: readonly string[]; readonly entranceYear: number };
 
 // Accounts created during Waterloo's Office 365 migration represent earlier cohorts.
 // Only Microsoft timestamps use this convention. An explicitly chosen 2020 stays 2020.

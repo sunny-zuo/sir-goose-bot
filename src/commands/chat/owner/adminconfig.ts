@@ -1,4 +1,5 @@
 import {
+    MessageFlags,
     ApplicationCommandOption,
     ApplicationCommandOptionType,
     ChatInputCommandInteraction,
@@ -99,7 +100,7 @@ export class AdminConfig extends ChatCommand {
 
             await interaction.followUp({
                 embeds: [new EmbedBuilder().setColor('Red').setDescription(`Unexpected Error: ${errorMessage}`)],
-                ephemeral: true,
+                flags: MessageFlags.Ephemeral,
             });
         }
     }

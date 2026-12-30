@@ -1,5 +1,5 @@
 import { Guild, RESTJSONErrorCodes } from 'discord.js';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { MongoMemoryServer } from 'mongodb-memory-server-core';
 import { connect, connection } from 'mongoose';
 import GuildConfigModel from '#models/guildConfig.model';
 import UserModel from '#models/user.model';

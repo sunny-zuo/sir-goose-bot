@@ -1,4 +1,4 @@
-import { ButtonInteraction, EmbedBuilder, Snowflake, inlineCode } from 'discord.js';
+import { MessageFlags, ButtonInteraction, EmbedBuilder, Snowflake, inlineCode } from 'discord.js';
 import { ButtonInteractionHandler } from './buttonInteractionHandler';
 import { Cooldown } from '#util/cooldown';
 import Client from '#src/Client';
@@ -22,13 +22,13 @@ export class ButtonRole implements ButtonInteractionHandler {
 
     async execute(interaction: ButtonInteraction, args?: string): Promise<void> {
         if (!args || !interaction.inCachedGuild()) return;
-        await interaction.deferReply({ ephemeral: true }); // defer as role assginment can take more than 3 seconds during peak times
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral }); // defer as role assginment can take more than 3 seconds during peak times
 
         let argData: InteractionData;
 
         try {
             argData = JSON.parse(args);
-        } catch (e) {
+        } catch {
             await interaction.editReply({
                 embeds: [new EmbedBuilder().setColor('Red').setDescription(`This button role prompt is no longer valid.`)],
             });

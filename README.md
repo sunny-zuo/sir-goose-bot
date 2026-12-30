@@ -26,15 +26,39 @@ Sir Goose uses the first matching rule. A sync can remove a role someone assigne
 
 You can add Sir Goose to your server using [this link](https://discord.com/api/oauth2/authorize?client_id=740653704683716699&permissions=8&scope=bot%20applications.commands)!
 
-Alternatively, you can also host the bot yourself. Clone this repo and install dependencies:
+To self-host, install [Node.js 26 LTS](https://nodejs.org/en/download) with its bundled npm. Development, CI and the production image use the version in `.nvmrc`. If you have nvm, run `nvm install` and `nvm use` in the checkout.
 
-```
+```sh
 git clone https://github.com/sunny-zuo/sir-goose-bot.git
 cd sir-goose-bot
-npm install
+npm ci
 ```
 
-The project currently targets Node.js 22 LTS. After, create a copy of `.env.example`, rename it to `.env` and set your environment variables.
+Copy `.env.example` to `.env` and fill in the settings. Run `npm start` to build and launch with the local environment file. The container takes its settings from Compose.
+
+For Microsoft sign-in, set `TENANT_ID`, `CLIENT_ID`, `CLIENT_SECRET` and `SERVER_URI`. Use a public HTTPS origin such as `https://example.com` with or without a trailing slash. Register `https://example.com/authorize` using your own domain. HTTP is accepted only for local development on a loopback address. If these settings are missing or the origin is invalid, existing role syncs still work and Sir Goose leaves pending links untouched.
+
+### Development checks
+
+```sh
+npm run typecheck
+npm run lint
+npm test -- --runInBand
+npm run build
+```
+
+The tests use temporary MongoDB instances and simulated Discord and Microsoft requests. The first run downloads a MongoDB binary. Set `MONGOMS_SYSTEM_BINARY` and `MONGOMS_VERSION` to use a local binary. Use `npm test` so Jest can load the MongoDB driver's dynamic imports. The production build excludes tests.
+
+Use `npm ci` for the locked dependency set. The project disables install scripts, pins direct dependencies and sets a [five-day minimum release age](https://docs.npmjs.com/cli/v11/using-npm/config/#min-release-age) for resolving updates. Check the lockfile diff, package ownership and release dates before upgrading. Run `npm audit` and `npm audit signatures`. The `glob` and `minimatch` overrides keep the development tools on patched versions. Revisit them when their parents accept the fixes directly.
+
+### Upgrading the verification bot
+
+- Use a supported MongoDB deployment. The [MongoDB driver requires server version 4.4 or later](https://www.mongodb.com/docs/drivers/node/current/reference/upgrade/). The database user needs permission to create indexes. Startup waits for a unique index that limits each Discord user to one pending link.
+- Existing **Request Verification Link** buttons in servers keep working. Server admins do not need to repost anything or change settings. Existing profiles, imported roster hashes and assigned roles carry over.
+- Deploy the bot and web routes together. Personal **Verify** links sent in DMs before the upgrade open a recovery page. Members can request a fresh link with `/verify`, or `/reverify` if already linked.
+- If Discord blocks a DM, Sir Goose shows the same **Verify** button in a private reply. Members can open a link in more than one tab. The first successful sign-in consumes it. Requesting a replacement or reaching six hours from issue also invalidates it.
+- Sir Goose uses one-time OAuth state and [PKCE](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow) without browser cookies or local storage. [Microsoft manages its own sign-in cookies](https://learn.microsoft.com/en-us/entra/identity/authentication/concept-authentication-web-browser-cookies). Keep verification URLs, OAuth queries and credentials out of reverse proxy logs.
+- The app no longer reads `AES_PASSPHRASE`. Keep the previous setting available if you need to roll back the release.
 
 ## Production Deployment on Oracle Cloud
 
@@ -52,7 +76,7 @@ docker compose -f docker-compose.yml -f docker-compose.oracle.yml up -d
 
 In Cloudflare Zero Trust, route the public hostname to `http://sir-goose:5000`. The VM does not need inbound ports `80` or `443`.
 
-The container healthcheck reports whether the web app is accepting requests. It becomes ready only after Discord login succeeds, so a slow Discord startup can temporarily show the container as unhealthy without causing a restart.
+The container healthcheck reports whether the web app is accepting requests. The web server starts once Discord is ready. If it cannot bind `PORT` (default `5000`), the bot exits with an error so Compose can restart it. A failure to bind the optional metrics listener on port `8080` only logs an error.
 
 The production container runs as UID/GID `1000`. Before starting it on a new host, give it access to its bind mounts:
 

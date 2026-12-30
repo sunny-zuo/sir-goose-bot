@@ -10,20 +10,16 @@ import {
 } from 'discord.js';
 import Client from '#src/Client';
 import { InvalidCommandInteractionOption } from '../types';
-import { EventHandler } from './eventHandler';
 import { GuildConfigCache } from '#util/guildConfigCache';
 import { Help } from '../commands/chat/info/help';
 import { sendEphemeralReply } from '#util/message';
 import { logger } from '#util/logger';
 import { ApplicationCommandOptionTypeToString } from '#util/constants';
 
-export class MessageCreateEventHandler implements EventHandler {
+export class MessageCreateEventHandler {
     readonly eventName = 'messageCreate';
-    readonly client: Client;
 
-    constructor(client: Client) {
-        this.client = client;
-    }
+    constructor(readonly client: Client) {}
 
     async execute(message: Message): Promise<void> {
         if (message.partial) {

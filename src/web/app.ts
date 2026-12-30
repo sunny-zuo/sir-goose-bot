@@ -1,10 +1,12 @@
-import express, { Express } from 'express';
+import { once } from 'node:events';
+import type { ListenOptions } from 'node:net';
+import { register } from '@prometheus-io/client';
+import express from 'express';
 import path from 'path';
 import pinoHttp from 'pino-http';
 import { logger } from '#util/logger';
-import Client from '#src/Client';
+import type Client from '#src/Client';
 import indexRouter from './routes/index';
-import verifyRouter from './routes/verify';
 
 declare module 'express-serve-static-core' {
     interface Request {
@@ -12,32 +14,49 @@ declare module 'express-serve-static-core' {
     }
 }
 
-export class WebApp {
-    app: Express;
-    client: Client;
+export async function startWebApp(client: Client, options: ListenOptions) {
+    const app = express();
 
-    constructor(client: Client) {
-        this.app = express();
-        this.client = client;
-    }
+    // Paths, query strings and headers can all carry verification credentials.
+    app.use(
+        pinoHttp({
+            logger,
+            serializers: {
+                req: (req) => ({ method: req.method }),
+                res: (res) => ({ statusCode: res.statusCode }),
+            },
+        })
+    );
 
-    init(): void {
-        const app = this.app;
+    app.use((req, res, next) => {
+        req.client = client;
+        res.set('Referrer-Policy', 'no-referrer');
+        next();
+    });
 
-        app.use(pinoHttp({ logger }));
+    app.use(express.static(path.join(process.cwd(), 'src', 'web', 'public')));
 
-        app.use((req, _res, next) => {
-            req.client = this.client;
-            next();
-        });
+    app.use((_req, res, next) => {
+        res.set('Cache-Control', 'no-store');
+        next();
+    });
+    app.use('/', indexRouter);
 
-        app.use(express.static(path.join(process.cwd(), 'src', 'web', 'public')));
+    const server = app.listen(options);
+    await once(server, 'listening');
+    logger.info({ address: server.address() }, 'Verification server is listening');
+    return server;
+}
 
-        app.use('/', indexRouter);
-        app.use('/verify', verifyRouter);
-
-        app.listen(process.env.PORT, () => {
-            logger.info(`Web app is listening on port ${process.env.PORT}`);
-        });
-    }
+// Metrics are optional. Bind them only after verification has its port.
+export function startMetricsServer(): void {
+    const metrics = express();
+    metrics.get('/metrics', async (_req, res) => {
+        res.set('Content-Type', register.contentType);
+        res.end(await register.metrics());
+    });
+    metrics.listen(8080, (error) => {
+        if (error) return logger.error(error, 'Could not start the metrics server');
+        logger.info('Prometheus metrics server listening on port 8080');
+    });
 }

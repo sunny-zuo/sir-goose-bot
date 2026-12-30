@@ -11,6 +11,8 @@ export interface User {
     o365CreatedDate?: Date;
     refreshToken?: string;
     verifyRequestedAt?: Date;
+    verifyLinkHash?: string;
+    verifyAttempts?: { stateHash: string; verifier: string }[];
     verifyRequestedServerId?: Snowflake;
     verifiedAt?: Date;
     verifiedClickedAt?: Date;
@@ -27,12 +29,31 @@ const schema = new Schema<User>(
         o365CreatedDate: Date,
         refreshToken: String,
         verifyRequestedAt: Date,
+        verifyLinkHash: { type: String, select: false, index: true, sparse: true },
+        verifyAttempts: {
+            type: [{ _id: false, stateHash: { type: String, required: true }, verifier: { type: String, required: true } }],
+            select: false,
+            default: undefined,
+        },
         verifyRequestedServerId: String,
         verifiedAt: Date,
         verifiedClickedAt: Date,
     },
     {
         timestamps: true,
+    }
+);
+
+schema.index({ 'verifyAttempts.stateHash': 1 }, { sparse: true });
+
+// Concurrent first requests can both try to insert a profile. Protect pending links
+// without requiring historical profiles to be deduplicated during this rollout.
+schema.index(
+    { discordId: 1 },
+    {
+        name: 'one_pending_link_per_discord_user',
+        unique: true,
+        partialFilterExpression: { verifyLinkHash: { $exists: true } },
     }
 );
 

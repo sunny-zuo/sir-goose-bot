@@ -1,7 +1,7 @@
 import { ChatCommand } from '../ChatCommand';
 import Client from '#src/Client';
 import { ChatInputCommandInteraction, EmbedBuilder } from 'discord.js';
-import axios from 'axios';
+import { fetchJson } from '#util/fetchJson';
 import { logger } from '#util/logger';
 
 type PartialUnsplashPhotoResponse = {
@@ -47,14 +47,12 @@ class Goose extends ChatCommand {
 }
 
 async function fetchGooseImage(): Promise<PartialUnsplashPhotoResponse> {
-    return axios
-        .get<PartialUnsplashPhotoResponse>(gooseApi, {
-            headers: {
-                Authorization: `Client-ID ${process.env.UNSPLASH_ACCESS_KEY}`,
-                'Accept-Version': 'v1',
-            },
-        })
-        .then((r) => r.data);
+    return fetchJson<PartialUnsplashPhotoResponse>(gooseApi, {
+        headers: {
+            Authorization: `Client-ID ${process.env.UNSPLASH_ACCESS_KEY}`,
+            'Accept-Version': 'v1',
+        },
+    });
 }
 
 export { Goose, fetchGooseImage };

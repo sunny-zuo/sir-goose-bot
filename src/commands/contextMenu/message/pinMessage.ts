@@ -1,4 +1,4 @@
-import { EmbedBuilder, inlineCode, PermissionsBitField, MessageContextMenuCommandInteraction } from 'discord.js';
+import { MessageFlags, EmbedBuilder, inlineCode, PermissionsBitField, MessageContextMenuCommandInteraction } from 'discord.js';
 import Client from '#src/Client';
 import { GuildConfigCache } from '#util/guildConfigCache';
 import { Modlog } from '#util/modlog';
@@ -23,7 +23,7 @@ export class PinMessage extends MessageContextMenuCommand {
         const message = interaction.options.getMessage('message');
         if (!message) return;
 
-        await interaction.deferReply({ ephemeral: true });
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
         const config = await GuildConfigCache.fetchConfig(interaction.guild!.id);
         if (!config.enablePins) {

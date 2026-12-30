@@ -1,13 +1,5 @@
 import { VERIFICATION_ADMIN_PERMISSIONS } from '#util/constants';
-import {
-    ButtonInteraction,
-    ActionRowBuilder,
-    EmbedBuilder,
-    ModalBuilder,
-    TextInputBuilder,
-    TextInputStyle,
-    ModalActionRowComponentBuilder,
-} from 'discord.js';
+import { ButtonInteraction, LabelBuilder, EmbedBuilder, ModalBuilder, TextInputBuilder, TextInputStyle } from 'discord.js';
 import { ButtonInteractionHandler } from './buttonInteractionHandler';
 import { Cooldown } from '#util/cooldown';
 import Client from '#src/Client';
@@ -39,15 +31,9 @@ export class VerifyRulesButton implements ButtonInteractionHandler {
 
         const modal = new ModalBuilder().setCustomId('verifyRulesModal').setTitle('Verification Rules');
 
-        const ruleStringInput = new TextInputBuilder()
-            .setCustomId('ruleStringInput')
-            .setLabel('Paste ruleset here:')
-            .setStyle(TextInputStyle.Paragraph)
-            .setRequired(true);
+        const ruleStringInput = new TextInputBuilder().setCustomId('ruleStringInput').setStyle(TextInputStyle.Paragraph).setRequired(true);
 
-        const actionRow = new ActionRowBuilder<ModalActionRowComponentBuilder>().addComponents(ruleStringInput);
-
-        modal.addComponents(actionRow);
+        modal.addLabelComponents(new LabelBuilder().setLabel('Paste ruleset here').setTextInputComponent(ruleStringInput));
 
         await interaction.showModal(modal);
     }

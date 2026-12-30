@@ -1,9 +1,9 @@
 import {
+    MessageFlags,
     Message,
     ComponentType,
     DiscordjsErrorCodes,
     CommandInteraction,
-    InteractionReplyOptions,
     ButtonInteraction,
     MessageContextMenuCommandInteraction,
     MessageReplyOptions,
@@ -11,23 +11,9 @@ import {
     UserContextMenuCommandInteraction,
 } from 'discord.js';
 
-export async function sendReply(
-    interaction: Message | CommandInteraction | ButtonInteraction,
-    message: InteractionReplyOptions & MessageReplyOptions,
-    isDeferred = false
-): Promise<void> {
-    if (isMessage(interaction)) {
-        await interaction.reply(message);
-    } else if (isDeferred) {
-        await interaction.editReply(message);
-    } else {
-        await interaction.reply(message);
-    }
-}
-
 export async function sendEphemeralReply(
     interaction: Message | CommandInteraction | ButtonInteraction | MessageContextMenuCommandInteraction,
-    message: InteractionReplyOptions & MessageReplyOptions,
+    message: Pick<MessageReplyOptions, 'content' | 'embeds'>,
     deletionSeconds = 30,
     isDeferred = false
 ): Promise<void> {
@@ -41,7 +27,7 @@ export async function sendEphemeralReply(
     } else if (isDeferred) {
         await interaction.editReply(message);
     } else {
-        await interaction.reply({ ...message, ephemeral: true });
+        await interaction.reply({ ...message, flags: MessageFlags.Ephemeral });
     }
 }
 

@@ -19,7 +19,9 @@ In a server, `/verify` syncs your roles if your profile or overrides qualify. In
 
 If a role update fails or is blocked, the DM names up to five affected servers. Run `/verify` in one of those servers for a private explanation. Sir Goose leaves a server unnamed when the lookup fails and suggests trying again later. If you have no servers using verification, the reply links to the setup guide.
 
-After Sir Goose saves your Microsoft profile, you can return to Discord while your roles update. Use `/reverify` to link or refresh your Microsoft account even when overrides apply. An incomplete response from Microsoft leaves your previous link and roles intact.
+If Sir Goose can't send you a DM, your **Verify** button appears in a private reply instead. Keep the link private and only use a link you requested yourself.
+
+After Sir Goose saves your Microsoft profile, you can return to Discord while your roles update. If a role is missing, run `/verify` in that server. Use `/reverify` to link or refresh your Microsoft account even when overrides apply. An incomplete response from Microsoft leaves your previous link and roles intact.
 
 ### Example
 
@@ -74,7 +76,7 @@ You can revoke an override after someone leaves the server. If older data contai
 4. [The Discord adapter](../src/services/roleAssignmentService.ts) checks eligibility to run, prepares the same plan for previews and writes, and applies one role ID at a time. Removal precedes addition. A later Discord failure can leave a partial update. Recompute from the current member state on retry. Nickname or logging failures do not undo role changes.
 5. The bot queues overlapping role writes for one server member. [Override storage](../src/services/verificationOverrides.ts) checks for active overrides when an admin confirms and rejects overlapping creates for the same person and scope. Both guards operate within one bot process. Multiple writers would need coordination across processes.
 
-Run `npm test -- --runInBand` and `npx tsc --noEmit`. The domain tests use plain objects. Integration tests use a temporary MongoDB and simulated Discord members. No Discord token or live database is required.
+Run `npm test -- --runInBand` and `npm run typecheck`. The domain tests use plain objects. Integration tests use a temporary MongoDB and simulated Discord members. No Discord token or live database is required.
 
 ### Before deployment
 

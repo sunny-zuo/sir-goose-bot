@@ -135,7 +135,7 @@ export class Help extends ChatCommand {
         let argString = '';
 
         for (const option of command.options) {
-            let optionString = '';
+            let optionString: string;
 
             if (option.type === ApplicationCommandOptionType.Subcommand || option.type === ApplicationCommandOptionType.SubcommandGroup) {
                 // TODO: refactor help command to display subcommands properly

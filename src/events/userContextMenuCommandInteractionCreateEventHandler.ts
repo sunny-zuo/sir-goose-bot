@@ -1,15 +1,11 @@
-import { EmbedBuilder, Interaction, PermissionsBitField } from 'discord.js';
-import { EventHandler } from './eventHandler';
+import { MessageFlags, EmbedBuilder, Interaction, PermissionsBitField } from 'discord.js';
 import Client from '#src/Client';
 import { logger } from '#util/logger';
 
-export class UserContextMenuCommandInteractionCreateEventHandler implements EventHandler {
+export class UserContextMenuCommandInteractionCreateEventHandler {
     readonly eventName = 'interactionCreate';
-    readonly client: Client;
 
-    constructor(client: Client) {
-        this.client = client;
-    }
+    constructor(readonly client: Client) {}
 
     async execute(interaction: Interaction): Promise<void> {
         if (!interaction.isUserContextMenuCommand()) return;
@@ -32,7 +28,7 @@ export class UserContextMenuCommandInteractionCreateEventHandler implements Even
 
             await interaction.reply({
                 content: `Slow down! You're using commands a bit too quickly; this command can only be used ${command.cooldownMaxUses} time(s) every ${command.cooldownSeconds} seconds.`,
-                ephemeral: true,
+                flags: MessageFlags.Ephemeral,
             });
             return;
         }
@@ -41,7 +37,7 @@ export class UserContextMenuCommandInteractionCreateEventHandler implements Even
                 embeds: [
                     new EmbedBuilder().setColor('Red').setDescription('This command can only be used inside Discord servers and not DMs.'),
                 ],
-                ephemeral: true,
+                flags: MessageFlags.Ephemeral,
             });
 
             return;

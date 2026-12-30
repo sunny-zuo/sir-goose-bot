@@ -1,20 +1,16 @@
 import { configuredRoles } from '#src/verification/roles';
-import { EventHandler } from './eventHandler';
 import Client from '#src/Client';
-import { ActionRowBuilder, ButtonBuilder, ComponentType, Role } from 'discord.js';
+import { Role } from 'discord.js';
 import { Modlog } from '#util/modlog';
 import { GuildConfigCache } from '#util/guildConfigCache';
 import { logger } from '#util/logger';
 import ButtonRoleModel from '#models/buttonRole.model';
-import { convertButtonActionRowToBuilder } from '#util/messageComponents';
+import { updateRoleButton, roleButtonId, roleButtonRows } from '#util/messageComponents';
 
-export class RoleDeleteEventHandler implements EventHandler {
+export class RoleDeleteEventHandler {
     readonly eventName = 'roleDelete';
-    readonly client: Client;
 
-    constructor(client: Client) {
-        this.client = client;
-    }
+    constructor(readonly client: Client) {}
 
     async execute(deletedRole: Role): Promise<void> {
         await this.checkVerificationRules(deletedRole);
@@ -64,21 +60,10 @@ export class RoleDeleteEventHandler implements EventHandler {
             const promptMessage = await promptChannel.messages.fetch(prompt.messageId);
             if (!promptMessage) continue;
 
-            const rowIndex = promptMessage.components.findIndex((row) =>
-                row.components.some((component) => component.type === ComponentType.Button && component.customId?.includes(deletedRole.id))
-            );
-            if (rowIndex === -1) continue;
-
-            const colIndex = promptMessage.components[rowIndex].components.findIndex(
-                (component) => component.type === ComponentType.Button && component.customId?.includes(deletedRole.id)
-            );
-            if (colIndex === -1) continue;
-
-            const newComponents: ActionRowBuilder<ButtonBuilder>[] = promptMessage.components.map(convertButtonActionRowToBuilder);
-            newComponents[rowIndex].components.splice(colIndex, 1);
-
-            const cleanComponents = newComponents.filter((component) => component.components.length !== 0);
-            await promptMessage.edit({ components: cleanComponents });
+            const rows = roleButtonRows(promptMessage.components);
+            if (rows && updateRoleButton(rows, roleButtonId(deletedRole.id, prompt.id), null)) {
+                await promptMessage.edit({ components: rows });
+            }
         }
     }
 }

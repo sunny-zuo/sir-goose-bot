@@ -5,9 +5,7 @@ import type { RoleData } from '#types/Verification';
 import { configuredRoles, prepareRules, RoleRules, RuleProblem } from '#src/verification/roles';
 
 export type GuildRuleProblem =
-    | RuleProblem
-    | ResultError<'disabled'>
-    | (ResultError<'unmanageable-roles'> & { missing: RoleData[]; restricted: string[] });
+    RuleProblem | ResultError<'disabled'> | (ResultError<'unmanageable-roles'> & { missing: RoleData[]; restricted: string[] });
 
 // These servers already grant their own Unverified role. Keep the removal on
 // verification until both have migrated to the unverified role setting.

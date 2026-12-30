@@ -1,4 +1,13 @@
-import { ActionRowBuilder, ButtonBuilder, MessageComponentInteraction, EmbedBuilder, ButtonStyle, ComponentType, bold } from 'discord.js';
+import {
+    MessageFlags,
+    ActionRowBuilder,
+    ButtonBuilder,
+    MessageComponentInteraction,
+    EmbedBuilder,
+    ButtonStyle,
+    ComponentType,
+    bold,
+} from 'discord.js';
 import { GuildConfigCache } from '#util/guildConfigCache';
 import { OverviewView } from './overviewView';
 import { Emojis, VERIFICATION_ADMIN_PERMISSIONS, VERIFICATION_GUIDE_URL } from '#util/constants';
@@ -55,14 +64,17 @@ export class VerificationView {
                 case 'configVerificationEnable':
                 case 'configVerificationDisable': {
                     if (!i.memberPermissions?.has(VERIFICATION_ADMIN_PERMISSIONS)) {
-                        await i.reply({ content: 'You need Manage Server and Manage Roles to change verification.', ephemeral: true });
+                        await i.reply({
+                            content: 'You need Manage Server and Manage Roles to change verification.',
+                            flags: MessageFlags.Ephemeral,
+                        });
                         return;
                     }
                     // Only change the toggle. The rule editor may have saved newer rules since this view opened.
                     const current = await GuildConfigModel.findOneAndUpdate(
                         { guildId: config.guildId },
                         { $set: { enableVerification: i.customId === 'configVerificationEnable' } },
-                        { new: true, upsert: true }
+                        { returnDocument: 'after', upsert: true }
                     );
                     GuildConfigCache.updateCache(current);
                     buttonCollector.stop('completed');
@@ -71,7 +83,7 @@ export class VerificationView {
                 }
                 case 'configVerificationViewRules': {
                     const refreshedConfig = await GuildConfigCache.fetchOrCreate(i.guildId!);
-                    await i.reply({ ...verificationRulesMessage(refreshedConfig), ephemeral: true });
+                    await i.reply({ ...verificationRulesMessage(refreshedConfig), flags: MessageFlags.Ephemeral });
                     break;
                 }
                 case 'configVerificationBack':

@@ -7,9 +7,18 @@ import {
 } from 'discord.js';
 import Client from '#src/Client';
 import { ChatCommand } from '../ChatCommand';
-import { request } from 'graphql-request';
+import { fetchJson } from '#util/fetchJson';
 import { uwflowQuery, uwflowEndpoint } from '#util/uwflowConstants';
 import { logger } from '#util/logger';
+
+type CourseInfo = {
+    code: string;
+    name: string;
+    description: string;
+    prereqs: string | null;
+    antireqs: string | null;
+    rating: { liked: number; easy: number; useful: number };
+};
 
 export class Course extends ChatCommand {
     private static readonly options: ApplicationCommandOption[] = [
@@ -41,18 +50,19 @@ export class Course extends ChatCommand {
 
         try {
             const courseMatcher = /([a-zA-Z]{2,}[ ]?\d+[a-zA-Z]?)/g;
-            const disallowedMatches = /(least)|(4U)/gi;
+            const disallowedMatches = /least|4U/i;
 
             const courseName = args.getString('course');
             if (!courseName) return;
 
             const code = courseName.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-            const variables = {
-                code: code,
-            };
-
-            const response = await request(uwflowEndpoint, uwflowQuery, variables);
+            const { data: response, errors } = await fetchJson<{ data?: { course: CourseInfo[] }; errors?: unknown[] }>(uwflowEndpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ query: uwflowQuery, variables: { code } }),
+            });
+            if (errors?.length || !response) throw new Error('UWFlow could not return course data');
 
             if (response.course.length < 1) {
                 const embed = new EmbedBuilder().setColor('Red').setDescription(`No course with the name '${courseName}' was found.`);
@@ -69,7 +79,7 @@ export class Course extends ChatCommand {
                 return `**[${course}](https://uwflow.com/course/${course.replace(/\s/g, '')})**`;
             };
 
-            const trimString = (str: string, max: number) =>
+            const trimString = (str: string | undefined, max: number) =>
                 str && str.length > max
                     ? `${str
                           .slice(0, max - 3)

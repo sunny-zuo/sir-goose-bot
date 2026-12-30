@@ -1,7 +1,7 @@
 import { AdminConfigCache } from '../adminConfigCache';
 import AdminConfigModel from '#models/adminConfig.model';
 import { connect, disconnect } from 'mongoose';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { MongoMemoryServer } from 'mongodb-memory-server-core';
 
 // Integration tests that use real database operations
 describe('AdminConfigCache Integration', () => {
@@ -11,7 +11,7 @@ describe('AdminConfigCache Integration', () => {
         mongoServer = await MongoMemoryServer.create();
         const mongoUri = mongoServer.getUri();
         await connect(mongoUri);
-    });
+    }, 60000);
 
     afterAll(async () => {
         // Clean up and disconnect

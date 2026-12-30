@@ -1,14 +1,20 @@
-import type { Request, Response } from 'express';
-import axios from 'axios';
-import { AES } from 'crypto-js';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { hash } from 'node:crypto';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { MongoMemoryServer } from 'mongodb-memory-server-core';
 import { connect, connection } from 'mongoose';
+import type Client from '#src/Client';
 import UserModel from '#models/user.model';
 import { assignAllRoles } from '#services/roleAssignmentService';
-import { authorize } from './index';
+import { issueVerificationLink } from '#services/verificationLinks';
+import { startWebApp } from '../app';
 
-jest.mock('axios');
 jest.mock('#services/roleAssignmentService', () => ({ assignAllRoles: jest.fn() }));
+const mockLogs: string[] = [];
+jest.mock('#util/logger', () => {
+    const { pino } = jest.requireActual<typeof import('pino')>('pino');
+    return { logger: pino({}, { write: (line: string) => mockLogs.push(line) }) };
+});
 
 const originalEnv = process.env;
 const discordId = '100000000000000001';
@@ -23,50 +29,369 @@ const old = {
     refreshToken: 'old-token',
 };
 const graph = { userPrincipalName: 'new@uwaterloo.ca', department: 'CS', createdDateTime: '2023-06-02T00:00:00Z' };
+const success =
+    'Your Waterloo account is linked. You can return to Discord. Roles may take a moment to update. If a role is missing, run /verify in that server.';
+const syncResult = { changed: 1, unchanged: 0, blocked: 0, failed: 0, skipped: 0, noMatch: 0, affectedServers: [] };
+const sync = jest.mocked(assignAllRoles);
+const request = globalThis.fetch;
+let provider: jest.SpiedFunction<typeof fetch>;
 let mongo: MongoMemoryServer;
+let server: Server;
+let origin: string;
+
 beforeAll(async () => {
-    process.env = {
-        ...originalEnv,
-        AES_PASSPHRASE: 'local-test',
-        CLIENT_ID: 'test',
-        CLIENT_SECRET: 'test',
-        TENANT_ID: 'test',
-        SERVER_URI: 'https://example.com',
-    };
+    process.env = { ...originalEnv, CLIENT_ID: 'test', CLIENT_SECRET: 'test-secret', TENANT_ID: 'test', SERVER_URI: 'https://example.com' };
     mongo = await MongoMemoryServer.create();
     await connect(mongo.getUri());
+    await UserModel.init();
+    server = await startWebApp({} as Client, { port: 0, host: '127.0.0.1' });
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }, 60000);
+
 afterAll(async () => {
     process.env = originalEnv;
+    await server?.[Symbol.asyncDispose]();
     await connection.close();
-    await mongo.stop();
+    await mongo?.stop();
 });
+
 beforeEach(async () => {
-    jest.resetAllMocks();
+    mockLogs.length = 0;
+    sync.mockReset().mockResolvedValue(syncResult);
+    provider = jest.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+        const data = String(url).endsWith('/token') ? { access_token: 'test-access-token' } : graph;
+        return Promise.resolve(Response.json(data));
+    });
     await UserModel.deleteMany({});
     await UserModel.create(old);
-    (axios.post as jest.Mock).mockResolvedValue({ data: { access_token: 'token' } });
-    jest.mocked(assignAllRoles).mockResolvedValue({
-        changed: 1,
-        unchanged: 0,
-        blocked: 0,
-        failed: 0,
-        skipped: 0,
-        noMatch: 0,
-        affectedServers: [],
-    });
 });
 
-const success = "You've been verified successfully! You can close this window and return to Discord.";
+afterEach(() => jest.restoreAllMocks());
 
-async function link(profile: object, send = jest.fn()) {
-    (axios.get as jest.Mock).mockResolvedValue({ data: profile });
-    const state = AES.encrypt(`${discordId}-sebot`, 'local-test').toString();
-    const req = { query: { code: 'test-code', state }, client: {}, log: { error: jest.fn() } } as unknown as Request;
-    await authorize(req, { send } as unknown as Response);
-    expect(send).toHaveBeenCalledTimes(1);
-    return send.mock.calls[0][0];
+function visit(link: string, method = 'GET') {
+    return request(origin + new URL(link).pathname, { redirect: 'manual', method });
 }
+
+async function begin(link?: string) {
+    const url = link ?? (await issueVerificationLink(discordId));
+    const redirect = await visit(url);
+    expect(redirect.status).toBe(302);
+    const location = new URL(redirect.headers.get('location')!);
+    expect(redirect.headers.has('set-cookie')).toBe(false);
+    expect(redirect.headers.get('cache-control')).toBe('no-store');
+    expect(redirect.headers.get('referrer-policy')).toBe('no-referrer');
+    const state = location.searchParams.get('state')!;
+    return { url, location, state };
+}
+
+function callback({ state }: { state: string }, query = 'code=test-code', method = 'GET') {
+    return request(`${origin}/authorize?${query}&state=${state}`, { redirect: 'manual', method });
+}
+
+async function complete(session: { state: string }, query?: string) {
+    const response = await callback(session, query);
+    expect(response.headers.has('set-cookie')).toBe(false);
+    if (response.status !== 303) return response.text();
+    expect(response.headers.get('location')).toBe('/verified');
+    await response.body?.cancel();
+    const page = await request(origin + '/verified');
+    expect(page.headers.has('set-cookie')).toBe(false);
+    return page.text();
+}
+
+function microsoftReturns(profile: object) {
+    provider.mockResolvedValueOnce(Response.json({ access_token: 'test-access-token' })).mockResolvedValueOnce(Response.json(profile));
+}
+
+it('rejects startup if another server is already using the verification port', async () => {
+    const { address, port } = server.address() as AddressInfo;
+    await expect(startWebApp({} as Client, { host: address, port })).rejects.toMatchObject({ code: 'EADDRINUSE' });
+});
+
+it('uses a separate state and S256 PKCE challenge without cookies or logging credentials', async () => {
+    const session = await begin();
+    const linkToken = session.url.split('/').at(-1)!;
+    expect(linkToken).toMatch(/^[\w-]{43}$/);
+    expect(session.location.origin).toBe('https://login.microsoftonline.com');
+    expect(session.location.searchParams.get('redirect_uri')).toBe('https://example.com/authorize');
+    expect(session.location.href).not.toContain(linkToken);
+    expect(session.state).toMatch(/^[\w-]{43}$/);
+    expect(session.location.searchParams.get('code_challenge_method')).toBe('S256');
+    expect(session.location.href).not.toContain('test-secret');
+    const stored = JSON.stringify(await UserModel.collection.findOne({ discordId }));
+    expect(stored).not.toContain(linkToken);
+    expect(stored).not.toContain(session.state);
+    expect(await complete(session)).toBe(success);
+    const [url, options] = provider.mock.calls[0];
+    expect(url).toBe('https://login.microsoftonline.com/test/oauth2/v2.0/token');
+    expect(options?.method).toBe('POST');
+    const form = options?.body as URLSearchParams;
+    expect(form.get('code')).toBe('test-code');
+    const verifier = form.get('code_verifier')!;
+    expect(verifier).toMatch(/^[\w-]{43}$/);
+    expect(session.location.href).not.toContain(verifier);
+    expect(session.location.searchParams.get('code_challenge')).toBe(hash('sha256', verifier, 'base64url'));
+    expect(provider.mock.calls[1][1]?.headers).toEqual({ Authorization: 'Bearer test-access-token' });
+    expect(mockLogs.length).toBeGreaterThan(0);
+    for (const value of [linkToken, session.state, verifier, 'test-code', 'test-secret', 'test-access-token']) {
+        expect(mockLogs.join('')).not.toContain(value);
+    }
+});
+
+it.each(['https://example.com:8443', 'http://127.0.0.1:5000'])('uses one origin for links and callbacks at %s/', async (origin) => {
+    const env = process.env;
+    process.env = { ...env, SERVER_URI: `${origin}/` };
+    try {
+        const session = await begin();
+        expect(session.url.startsWith(`${origin}/verify/`)).toBe(true);
+        const callbackUrl = `${origin}/authorize`;
+        expect(session.location.searchParams.get('redirect_uri')).toBe(callbackUrl);
+        expect(await complete(session)).toBe(success);
+        const form = provider.mock.calls[0][1]?.body as URLSearchParams;
+        expect(form.get('redirect_uri')).toBe(callbackUrl);
+    } finally {
+        process.env = env;
+    }
+});
+
+it.each([
+    { CLIENT_ID: '' },
+    { CLIENT_SECRET: '   ' },
+    { TENANT_ID: '' },
+    { SERVER_URI: '' },
+    { SERVER_URI: 'invalid' },
+    { SERVER_URI: 'https://user@example.com' },
+    { SERVER_URI: 'https://example.com/nested' },
+    { SERVER_URI: 'http://example.com' },
+])('preserves a pending sign-in when settings are invalid (%j)', async (settings) => {
+    const session = await begin();
+    const env = process.env;
+    process.env = { ...env, ...settings };
+    try {
+        await expect(issueVerificationLink(discordId)).rejects.toThrow();
+        expect((await visit(session.url)).status).toBe(503);
+    } finally {
+        process.env = env;
+    }
+    expect(await complete(session)).toBe(success);
+});
+
+it('links a first-time user without exposing pending credentials on ordinary profile reads', async () => {
+    await UserModel.deleteMany({});
+    const session = await begin();
+    const unverified = await UserModel.findOne({ discordId }).lean();
+    expect(unverified?.verified).toBe(false);
+    expect(unverified).not.toHaveProperty('verifyLinkHash');
+    expect(unverified).not.toHaveProperty('verifyAttempts');
+    expect(await complete(session)).toBe(success);
+    const users = await UserModel.find({ discordId }).lean();
+    expect(users).toHaveLength(1);
+    expect(users[0]).toMatchObject({ verified: true, uwid: 'new' });
+});
+
+it('rejects retired buttons, absent, malformed or unknown state before calling Microsoft', async () => {
+    expect(await (await visit('https://example.com/verify/old-link')).text()).toContain('/verify');
+    const session = await begin();
+    expect(await (await request(origin + '/authorize?code=test')).text()).toContain('/verify');
+    expect(await complete({ state: 'wrong' })).toContain('/verify');
+    expect(await complete({ state: 'x'.repeat(43) })).toContain('/verify');
+    expect(await complete(session, 'code=test&state=another')).toContain('/verify');
+    expect(provider).not.toHaveBeenCalled();
+    expect(await complete(session)).toBe(success);
+});
+
+it('ignores HEAD probes on both endpoints without starting or consuming an attempt', async () => {
+    const url = await issueVerificationLink(discordId);
+    expect((await visit(url, 'HEAD')).status).toBe(204);
+    const untouched = await UserModel.collection.findOne({ discordId });
+    expect(untouched?.verifiedClickedAt).toBeUndefined();
+    expect(untouched?.verifyAttempts).toBeUndefined();
+    const session = await begin(url);
+    expect((await visit(url, 'HEAD')).status).toBe(204);
+    expect((await callback(session, 'code=test', 'HEAD')).status).toBe(204);
+    expect(provider).not.toHaveBeenCalled();
+    expect(await complete(session)).toBe(success);
+});
+
+it.each([0, 1])('lets tab %i finish first and retires the other attempt', async (winner) => {
+    const first = await begin();
+    const second = await begin(first.url);
+    expect(first.state).not.toBe(second.state);
+    const challenge = (session: typeof first) => session.location.searchParams.get('code_challenge');
+    expect(challenge(first)).not.toBe(challenge(second));
+
+    const tabs = [first, second];
+    expect(await complete(tabs[winner])).toBe(success);
+    const form = provider.mock.calls[0][1]?.body as URLSearchParams;
+    expect(hash('sha256', form.get('code_verifier')!, 'base64url')).toBe(challenge(tabs[winner]));
+    expect(await complete(tabs[1 - winner])).toContain('/verify');
+    expect(provider).toHaveBeenCalledTimes(2);
+    expect(sync).toHaveBeenCalledTimes(1);
+});
+
+it('keeps pending attempts bounded for a repeatedly opened link', async () => {
+    const first = await begin();
+    for (let i = 0; i < 8; i++) await begin(first.url);
+    const latest = await begin(first.url);
+    const user = await UserModel.collection.findOne({ discordId });
+    expect(user?.verifyAttempts).toHaveLength(8);
+    expect(await complete(first)).toContain('/verify');
+    expect(await complete(latest)).toBe(success);
+});
+
+it('allows a second open during the token exchange without cancelling the first sign-in', async () => {
+    const session = await begin();
+    provider.mockImplementationOnce(async () => {
+        await begin(session.url);
+        return Response.json({ access_token: 'token' });
+    });
+    expect(await complete(session)).toBe(success);
+    expect(sync).toHaveBeenCalledTimes(1);
+});
+
+it('refreshes the clean success page without repeating the exchange or role sync', async () => {
+    const response = await callback(await begin());
+    expect(response.status).toBe(303);
+    expect(response.headers.get('location')).toBe('/verified');
+    expect(response.headers.has('set-cookie')).toBe(false);
+    await response.body?.cancel();
+    for (let i = 0; i < 2; i++) {
+        const page = await request(origin + '/verified');
+        expect(page.headers.has('set-cookie')).toBe(false);
+        expect(await page.text()).toBe(success);
+    }
+    expect(provider).toHaveBeenCalledTimes(2);
+    expect(sync).toHaveBeenCalledTimes(1);
+});
+
+it('keeps one user and one valid button when first-time requests overlap', async () => {
+    await UserModel.deleteMany({});
+    const links = await Promise.all(Array.from({ length: 6 }, () => issueVerificationLink(discordId)));
+    expect(await UserModel.countDocuments({ discordId })).toBe(1);
+    const responses = await Promise.all(links.map((link) => visit(link)));
+    expect(responses.filter((response) => response.status === 302)).toHaveLength(1);
+    await Promise.all(responses.map((response) => response.body?.cancel()));
+});
+
+it('rejects a replaced link and its pending sign-in', async () => {
+    const session = await begin();
+    const replacement = await issueVerificationLink(discordId);
+    expect(replacement).not.toBe(session.url);
+    expect(await (await visit(session.url)).text()).toContain('/verify');
+    expect(await complete(session)).toContain('/verify');
+    expect(provider).not.toHaveBeenCalled();
+    expect(await complete(await begin(replacement))).toBe(success);
+});
+
+it('expires exactly six hours after issue, even when the link was opened later', async () => {
+    const link = await issueVerificationLink(discordId);
+    const issued = (await UserModel.findOne({ discordId }).lean())!.verifyRequestedAt!;
+    const expires = issued.getTime() + 6 * 60 * 60 * 1000;
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(expires - 1);
+    const session = await begin(link);
+    clock.mockReturnValue(expires);
+    expect(await complete(session)).toContain('/verify');
+    const expired = await (await visit(link)).text();
+    expect(expired).toContain('expired');
+    expect(expired).toContain('/verify');
+    expect(provider).not.toHaveBeenCalled();
+    expect(await UserModel.findOne({ discordId }).lean()).toMatchObject(old);
+});
+
+it('checks expiry again after talking to Microsoft', async () => {
+    const session = await begin();
+    const issued = (await UserModel.findOne({ discordId }).lean())!.verifyRequestedAt!;
+    provider.mockImplementationOnce(() => {
+        jest.spyOn(Date, 'now').mockReturnValue(issued.getTime() + 6 * 60 * 60 * 1000);
+        return Promise.resolve(Response.json({ access_token: 'token' }));
+    });
+    expect(await complete(session)).toContain('expired');
+    expect(await UserModel.findOne({ discordId }).lean()).toMatchObject(old);
+    expect(sync).not.toHaveBeenCalled();
+});
+
+it('does not overwrite a profile if a new link is requested while Microsoft responds', async () => {
+    const session = await begin();
+    provider.mockImplementationOnce(async () => {
+        await issueVerificationLink(discordId);
+        return Response.json({ access_token: 'token' });
+    });
+    expect(await complete(session)).toContain('/verify');
+    expect(await UserModel.findOne({ discordId }).lean()).toMatchObject(old);
+    expect(sync).not.toHaveBeenCalled();
+});
+
+it('allows only one successful callback and one role sync, even with concurrent requests', async () => {
+    const session = await begin();
+    const responses = await Promise.all([complete(session), complete(session, 'code=second-code')]);
+    expect(responses.filter((text) => text === success)).toHaveLength(1);
+    expect(await complete(session)).toContain('/verify');
+    expect(provider).toHaveBeenCalledTimes(2);
+    expect(await (await visit(session.url)).text()).toContain('/verify');
+    expect(sync).toHaveBeenCalledTimes(1);
+    const user = await UserModel.collection.findOne({ discordId });
+    expect(user?.verifyLinkHash).toBeUndefined();
+    expect(user?.verifyAttempts).toBeUndefined();
+});
+
+it('commits one profile across simultaneous valid tabs', async () => {
+    const first = await begin();
+    const second = await begin(first.url);
+    const results = await Promise.all([complete(first), complete(second, 'code=other-code')]);
+    expect(results.filter((text) => text === success)).toHaveLength(1);
+    expect(sync).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+    ['error=access_denied', 'cancelled'],
+    ['error=temporarily_unavailable&error_description=private', 'Microsoft sign-in is temporarily unavailable'],
+    ['error=server_error&code=test-code', 'Microsoft sign-in is temporarily unavailable'],
+    ['error=unknown', 'Microsoft couldn’t'],
+    ['code=', 'interrupted'],
+])('handles %s without consuming the link or retrying the same state', async (query, message) => {
+    const first = await begin();
+    const second = await begin(first.url);
+    const result = await complete(first, query);
+    expect(result).toContain(message);
+    expect(result).toContain('Discord');
+    expect(result).not.toContain('private');
+    expect(await complete(first)).toContain('/verify');
+    expect(provider).not.toHaveBeenCalled();
+    expect(await complete(second)).toBe(success);
+});
+
+it('handles database failures on entry and callback without exposing details or losing the link', async () => {
+    const url = await issueVerificationLink(discordId);
+    const unavailable = () => {
+        throw new Error('sensitive database details');
+    };
+    jest.spyOn(UserModel, 'updateOne').mockImplementationOnce(unavailable);
+    const entry = await visit(url);
+    expect(entry.status).toBe(503);
+    expect(await entry.text()).toContain('select Verify');
+    const session = await begin(url);
+    jest.spyOn(UserModel, 'findOneAndUpdate').mockImplementationOnce(unavailable);
+    const response = await callback(session);
+    expect(response.status).toBe(503);
+    const message = await response.text();
+    expect(message).toContain('select Verify');
+    expect(message + mockLogs.join('')).not.toContain('sensitive database details');
+    expect(await UserModel.findOne({ discordId }).lean()).toMatchObject(old);
+    expect(provider).not.toHaveBeenCalled();
+    expect(await complete(await begin(url))).toBe(success);
+});
+
+it('allows retry after cancellation or provider failure without replacing the previous profile', async () => {
+    const session = await begin();
+    expect(await complete(session, 'error=access_denied')).toContain('cancelled');
+    expect(provider).not.toHaveBeenCalled();
+    provider.mockResolvedValueOnce(Response.json({ error: 'sensitive-response' }, { status: 400 }));
+    expect(await complete(await begin(session.url))).toContain('temporarily unavailable');
+    expect(mockLogs.join('')).not.toContain('sensitive-response');
+    expect(await UserModel.findOne({ discordId }).lean()).toMatchObject(old);
+    expect(sync).not.toHaveBeenCalled();
+    expect(await complete(await begin(session.url))).toBe(success);
+});
 
 it.each([
     { createdDateTime: null },
@@ -76,26 +401,26 @@ it.each([
     { department: '  ' },
     { userPrincipalName: '@uwaterloo.ca' },
 ])('keeps the previous profile and roles if Microsoft sends %j', async (bad) => {
-    const response = await link({ ...graph, ...bad });
-    expect(response).toContain('incomplete Waterloo profile');
+    microsoftReturns({ ...graph, ...bad });
+    expect(await complete(await begin())).toContain('incomplete Waterloo profile');
     expect(await UserModel.findOne({ discordId }).lean()).toMatchObject(old);
-    expect(assignAllRoles).not.toHaveBeenCalled();
+    expect(sync).not.toHaveBeenCalled();
 });
 
 it('clears absent optional attributes when linking another account', async () => {
-    expect(await link(graph)).toBe(success);
+    expect(await complete(await begin())).toBe(success);
     const user = await UserModel.findOne({ discordId }).lean();
     expect(user).toMatchObject({ verified: true, department: 'CS', uwid: 'new', o365CreatedDate: new Date(graph.createdDateTime) });
     expect(user?.givenName).toBeUndefined();
     expect(user?.surname).toBeUndefined();
     expect(user?.refreshToken).toBeUndefined();
-    expect(assignAllRoles).toHaveBeenCalledTimes(1);
+    expect(sync).toHaveBeenCalledTimes(1);
 });
 
 it('keeps a successful link even if Discord sync fails', async () => {
-    jest.mocked(assignAllRoles).mockRejectedValue(new Error('unavailable'));
-    const response = await link({ ...graph, givenName: 'New', surname: 'Student' });
-    expect(response).toBe(success);
+    sync.mockRejectedValue(new Error('unavailable'));
+    microsoftReturns({ ...graph, givenName: 'New', surname: 'Student' });
+    expect(await complete(await begin())).toBe(success);
     expect(await UserModel.findOne({ discordId }).lean()).toMatchObject({
         verified: true,
         uwid: 'new',
@@ -104,18 +429,13 @@ it('keeps a successful link even if Discord sync fails', async () => {
     });
 });
 
-it('answers as soon as the profile is saved, even when some servers cannot update', async () => {
-    const send = jest.fn();
-    const sync = jest.mocked(assignAllRoles);
-    sync.mockResolvedValueOnce({
-        changed: 1,
-        unchanged: 0,
-        failed: 1,
-        blocked: 1,
-        skipped: 0,
-        noMatch: 0,
-        affectedServers: ['MathSoc', 'CS Club'],
-    });
-    expect(await link(graph, send)).toBe(success);
-    expect(send.mock.invocationCallOrder[0]).toBeLessThan(sync.mock.invocationCallOrder[0]);
+it('answers as soon as the profile is saved, even while Discord is still syncing', async () => {
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof assignAllRoles>>>();
+    sync.mockReturnValueOnce(pending.promise);
+    try {
+        expect(await complete(await begin())).toBe(success);
+        expect(sync).toHaveBeenCalledTimes(1);
+    } finally {
+        pending.resolve({ ...syncResult, failed: 1, affectedServers: ['MathSoc'] });
+    }
 });

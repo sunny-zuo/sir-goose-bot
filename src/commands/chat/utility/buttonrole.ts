@@ -1,6 +1,7 @@
 import { ChatCommand } from '../ChatCommand';
 import Client from '#src/Client';
 import {
+    MessageFlags,
     ApplicationCommandOption,
     ApplicationCommandNonOptionsData,
     CommandInteractionOptionResolver,
@@ -11,14 +12,13 @@ import {
     Role,
     ApplicationCommandOptionType,
     ButtonStyle,
-    ComponentType,
     inlineCode,
     ChatInputCommandInteraction,
 } from 'discord.js';
 import ButtonRoleModel from '#models/buttonRole.model';
 import { sendEphemeralReply } from '#util/message';
 import { logger } from '#util/logger';
-import { convertButtonActionRowToBuilder } from '#util/messageComponents';
+import { updateRoleButton, roleButtonId, roleButtonRows } from '#util/messageComponents';
 
 const BUTTON_ROLE_GUILD_LIMIT = 50;
 const BUTTON_ROLE_ROLE_LIMIT = 24;
@@ -178,7 +178,7 @@ export class ButtonRole extends ChatCommand {
             for (const role of roleRow) {
                 componentRow.addComponents(
                     new ButtonBuilder()
-                        .setCustomId(`buttonRole|{"roleId":"${role.id}","_id":"${buttonRoleDoc._id}"}`)
+                        .setCustomId(roleButtonId(role.id, buttonRoleDoc.id))
                         .setLabel(role.name)
                         .setStyle(ButtonStyle.Primary)
                 );
@@ -202,13 +202,13 @@ export class ButtonRole extends ChatCommand {
                 embeds: [
                     new EmbedBuilder().setColor('Red').setDescription('Button role prompts can only be created in text based channels.'),
                 ],
-                ephemeral: true,
+                flags: MessageFlags.Ephemeral,
             });
             return;
         }
 
         const message = await channel.send({ embeds: [embed], components });
-        await interaction.reply({ content: 'Button role prompt successfully created!', ephemeral: true });
+        await interaction.reply({ content: 'Button role prompt successfully created!', flags: MessageFlags.Ephemeral });
 
         buttonRoleDoc.messageId = message.id;
         await buttonRoleDoc.save();
@@ -263,6 +263,12 @@ export class ButtonRole extends ChatCommand {
             return;
         }
 
+        const rows = roleButtonRows(message.components);
+        if (!rows) {
+            await this.sendErrorEmbed(interaction, 'Button Role Update Error', 'This message is not a supported button role prompt.', true);
+            return;
+        }
+
         if (args.getString('action', true) === 'add') {
             if (buttonRole.roles.some((r) => r.id === role.id)) {
                 await this.sendErrorEmbed(
@@ -274,30 +280,29 @@ export class ButtonRole extends ChatCommand {
                 return;
             }
 
-            const lowestUnfilledIndex = message.components.findIndex((c) => c.components.length < 5);
+            const lowestUnfilledIndex = rows.findIndex((c) => c.components.length < 5);
             const lowestUnfilledRow = lowestUnfilledIndex !== -1 ? lowestUnfilledIndex : undefined;
 
-            const selectedRow = args.getNumber('row') ?? lowestUnfilledRow ?? message.components.length;
+            const selectedRow = args.getNumber('row') ?? lowestUnfilledRow ?? rows.length;
 
             let errorMessage: string | undefined;
             if (selectedRow < 0) errorMessage = 'An invalid row was selected.';
             else if (selectedRow > 4) errorMessage = 'You cannot have more than 25 roles to a single button role prompt.';
-            else if (message.components[selectedRow]?.components.length >= 5) errorMessage = 'You cannot add more than 5 roles per row.';
+            else if (rows[selectedRow]?.components.length >= 5) errorMessage = 'You cannot add more than 5 roles per row.';
 
             if (errorMessage) {
                 await this.sendErrorEmbed(interaction, 'Button Role Update Error', errorMessage, true);
                 return;
             }
 
-            const newComponents: ActionRowBuilder<ButtonBuilder>[] = message.components.map(convertButtonActionRowToBuilder);
             const button = new ButtonBuilder()
-                .setCustomId(`buttonRole|{"roleId":"${role.id}","_id":"${buttonRole._id}"}`)
+                .setCustomId(roleButtonId(role.id, buttonRole.id))
                 .setLabel(role.name)
                 .setStyle(ButtonStyle.Primary);
 
-            if (selectedRow < newComponents.length) newComponents[selectedRow].addComponents(button);
-            else newComponents.push(new ActionRowBuilder<ButtonBuilder>().addComponents(button));
-            await message.edit({ components: newComponents });
+            if (selectedRow < rows.length) rows[selectedRow].addComponents(button);
+            else rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(button));
+            await message.edit({ components: rows });
 
             buttonRole.roles.push({ name: role.name, id: role.id });
             await buttonRole.save();
@@ -324,29 +329,11 @@ export class ButtonRole extends ChatCommand {
                 return;
             }
 
-            const rowIndex = message.components.findIndex((row) =>
-                row.components.some((component) => component.type === ComponentType.Button && component.customId?.includes(role.id))
-            );
-            if (rowIndex === -1) {
-                throw new Error(
-                    `Attempted to remove a role ${role.id} from a button role prompt (${buttonRole._id}) where the id does not belong to a button`
-                );
+            if (!updateRoleButton(rows, roleButtonId(role.id, buttonRole.id), null)) {
+                await this.sendErrorEmbed(interaction, 'Button Role Update Error', 'This role has no button on the selected prompt.', true);
+                return;
             }
-
-            const colIndex = message.components[rowIndex].components.findIndex(
-                (component) => component.type === ComponentType.Button && component.customId?.includes(role.id)
-            );
-            if (colIndex === -1) {
-                throw new Error(
-                    `Attempted to remove a role ${role.id} from a button role prompt (${buttonRole._id}) where the id does not belong to a button`
-                );
-            }
-
-            const newComponents: ActionRowBuilder<ButtonBuilder>[] = message.components.map(convertButtonActionRowToBuilder);
-            newComponents[rowIndex].components.splice(colIndex, 1);
-
-            const cleanComponents = newComponents.filter((component) => component.components.length !== 0);
-            await message.edit({ components: cleanComponents });
+            await message.edit({ components: rows });
 
             buttonRole.roles = buttonRole.roles.filter((r) => r.id !== role.id);
             await buttonRole.save();
