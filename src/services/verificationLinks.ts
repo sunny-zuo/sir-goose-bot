@@ -1,7 +1,9 @@
 import { hash, randomBytes } from 'node:crypto';
-import UserModel from '#models/user.model';
+import UserModel, { User } from '#models/user.model';
 
-export const LINK_LIFETIME_MS = 6 * 60 * 60 * 1000;
+const LINK_LIFETIME_MS = 6 * 60 * 60 * 1000;
+// A new tab needs its own Microsoft sign-in. Bound the space used by abandoned attempts.
+const MAX_PENDING_ATTEMPTS = 8;
 const token = () => randomBytes(32).toString('base64url');
 const tokenFormat = /^[\w-]{43}$/;
 
@@ -23,7 +25,7 @@ export async function issueVerificationLink(discordId: string, guildId?: string)
                 verifyRequestedServerId: guildId ?? '-1',
                 verifyLinkHash: hash('sha256', link),
             },
-            $unset: { verifyStateHash: 1 },
+            $unset: { verifyAttempts: 1 },
             $setOnInsert: { verified: false },
         },
         { upsert: true }
@@ -34,20 +36,48 @@ export async function issueVerificationLink(discordId: string, guildId?: string)
 export async function startSignIn(link: string) {
     if (!tokenFormat.test(link)) return null;
 
-    // Microsoft receives the state. Only the initiating browser gets the cookie.
     const state = token();
-    const browser = token();
+    const verifier = token();
+    const attempt = { stateHash: hash('sha256', state), verifier };
     const result = await UserModel.updateOne(
         { verifyLinkHash: hash('sha256', link), ...activeRequest() },
-        { $set: { verifiedClickedAt: new Date(), verifyStateHash: stateHash(state, browser) } }
+        {
+            $set: { verifiedClickedAt: new Date() },
+            $push: { verifyAttempts: { $each: [attempt], $slice: -MAX_PENDING_ATTEMPTS } },
+        }
     );
-    return result.matchedCount ? { state, browser } : null;
+    return result.matchedCount ? { state, challenge: hash('sha256', verifier, 'base64url') } : null;
 }
 
-function stateHash(state: string, browser: string): string {
-    return hash('sha256', `${state}.${browser}`);
+// Claim only this callback. A cancellation or a failed exchange leaves the DM link
+// usable, and an overlapping callback cannot exchange the same state twice.
+export async function claimSignIn(state: string) {
+    if (!tokenFormat.test(state)) return null;
+
+    const stateHash = hash('sha256', state);
+    const user = await UserModel.findOneAndUpdate(
+        { 'verifyAttempts.stateHash': stateHash, ...activeRequest() },
+        { $pull: { verifyAttempts: { stateHash } } },
+        { returnDocument: 'before' }
+    )
+        .select('discordId verifyLinkHash verifyAttempts')
+        .lean();
+    const attempt = user?.verifyAttempts?.find((item) => item.stateHash === stateHash);
+    if (!user?.verifyLinkHash || !attempt) return null;
+    return { discordId: user.discordId, linkHash: user.verifyLinkHash, verifier: attempt.verifier };
 }
 
-export function pendingSignIn(state: string, browser: string) {
-    return { verifyStateHash: stateHash(state, browser), ...activeRequest() };
+export async function saveVerifiedProfile(linkHash: string, profile: User): Promise<boolean> {
+    // Never inherit optional fields from a previous Waterloo account.
+    const unset: Record<string, 1> = { verifyLinkHash: 1, verifyAttempts: 1 };
+    for (const key of ['givenName', 'surname', 'refreshToken'] as const) {
+        if (!profile[key]) unset[key] = 1;
+    }
+
+    // A replacement, expiry or another tab can win while Microsoft is responding.
+    const result = await UserModel.updateOne(
+        { discordId: profile.discordId, verifyLinkHash: linkHash, ...activeRequest() },
+        { $set: profile, $unset: unset }
+    );
+    return result.matchedCount === 1;
 }

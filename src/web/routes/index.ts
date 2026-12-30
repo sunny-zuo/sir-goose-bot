@@ -1,129 +1,73 @@
 import express from 'express';
-import path from 'node:path';
-import { fetchJson } from '#util/fetchJson';
-import { pendingSignIn } from '#services/verificationLinks';
-import { browserCookie, cookieOptions, invalidLink, missingSettings } from './verify';
-import UserModel, { User } from '#models/user.model';
-import { verifiedProfile } from '#services/verificationIdentity';
 import { assignAllRoles } from '#services/roleAssignmentService';
+import { claimSignIn, saveVerifiedProfile, startSignIn } from '#services/verificationLinks';
+import { microsoftProfile, microsoftSettings, microsoftSignInUrl } from '../microsoft';
 
 const router = express.Router();
 
-router.get('/', (req, res) => {
-    res.sendFile(path.join(process.cwd(), 'src', 'web', 'public', 'index.html'));
+const invalidLink =
+    'This link has expired, was already used, or was replaced. Run /verify in Discord to check your roles or get a new link. Use /reverify if you need to sign in again.';
+const missingSettings = 'Verification is not configured correctly. Please notify the support server (https://discord.gg/KHByMmrrw2).';
+const retry = 'In a few minutes, return to Discord and select Verify again. For help, visit https://discord.gg/KHByMmrrw2';
+
+// Express otherwise runs the GET handlers for link previews that only request headers.
+router.head(['/verify/:link', '/authorize'], (_req, res) => res.sendStatus(204));
+
+router.get('/verify/:link', async (req, res) => {
+    const settings = microsoftSettings();
+    if (!settings) return res.status(503).send(missingSettings);
+
+    const attempt = await startSignIn(req.params.link);
+    if (!attempt) return res.send(invalidLink);
+    res.redirect(microsoftSignInUrl(settings, attempt));
 });
 
-router.get('/authorize', authorize);
+router.get('/authorize', async (req, res) => {
+    const { code, state, error } = req.query;
+    const settings = microsoftSettings();
+    if (!settings) return res.status(503).send(missingSettings);
+    if (typeof state !== 'string') return res.send(invalidLink);
 
-type MicrosoftToken = { access_token?: string; refresh_token?: string };
-type MicrosoftProfile = Partial<Record<'userPrincipalName' | 'givenName' | 'surname' | 'department' | 'createdDateTime', string>>;
-
-async function microsoftProfile(code: string) {
-    const { TENANT_ID, CLIENT_ID, CLIENT_SECRET, SERVER_URI } = process.env;
-    if (!TENANT_ID || !CLIENT_ID || !CLIENT_SECRET || !SERVER_URI) throw new Error(missingSettings);
-
-    const { access_token, refresh_token } = await fetchJson<MicrosoftToken>(
-        `https://login.microsoftonline.com/${TENANT_ID}/oauth2/v2.0/token`,
-        {
-            method: 'POST',
-            body: new URLSearchParams({
-                client_id: CLIENT_ID,
-                scope: 'user.read offline_access',
-                redirect_uri: `${SERVER_URI}/authorize`,
-                grant_type: 'authorization_code',
-                client_secret: CLIENT_SECRET,
-                code,
-            }),
-        }
-    );
-    if (typeof access_token !== 'string' || !access_token) throw new Error('Microsoft returned no access token');
-
-    const data = await fetchJson<MicrosoftProfile>(
-        'https://graph.microsoft.com/v1.0/me?$select=department,createdDateTime,userPrincipalName,givenName,surname',
-        { headers: { Authorization: `Bearer ${access_token}` } }
-    );
-    return { ...data, refreshToken: refresh_token };
-}
-
-export async function authorize(req: express.Request, res: express.Response) {
-    const { code, state } = req.query;
-    const prefix = `${browserCookie}=`;
-    const browser = req.headers.cookie
-        ?.split(/;\s*/)
-        .find((cookie) => cookie.startsWith(prefix))
-        ?.slice(prefix.length);
-    if (!browser || typeof state !== 'string' || !state) {
-        res.send(
-            'Open the verification link and finish signing in using the same browser with cookies enabled. You can request a new link with /verify or /reverify.'
-        );
-        return;
+    const attempt = await claimSignIn(state);
+    if (!attempt) return res.send(invalidLink);
+    if (error === 'access_denied') {
+        return res.send('Sign-in was cancelled. Return to Discord and select Verify to try again.');
     }
-
-    const pending = await UserModel.findOne(pendingSignIn(state, browser)).select('discordId').lean();
-    if (!pending) {
-        res.send(invalidLink);
-        return;
+    if (error === 'temporarily_unavailable' || error === 'server_error') {
+        return res.status(503).send(`Microsoft sign-in is temporarily unavailable. ${retry}`);
     }
-
-    res.clearCookie(browserCookie, cookieOptions);
+    if (error !== undefined) return res.send(`Microsoft couldn’t complete sign-in. ${retry}`);
     if (typeof code !== 'string' || !code) {
-        res.send('Sign-in was cancelled or interrupted. Reopen the verification link in Discord to try again.');
-        return;
+        return res.send('Sign-in was interrupted. Return to Discord and select Verify to try again.');
     }
 
-    const { discordId } = pending;
-    try {
-        const { userPrincipalName, givenName, surname, department, createdDateTime, refreshToken } = await microsoftProfile(code);
-        const profile: User = {
-            discordId,
-            verified: true,
-            verifiedAt: new Date(),
-            uwid:
-                typeof userPrincipalName === 'string' && /^[^@\s]+@[^@\s]+$/.test(userPrincipalName)
-                    ? userPrincipalName.replace(/@uwaterloo\.ca$/i, '')
-                    : undefined,
-            department: typeof department === 'string' ? department.trim() : undefined,
-            o365CreatedDate: typeof createdDateTime === 'string' ? new Date(createdDateTime) : undefined,
-        };
-        if (!verifiedProfile(profile)) {
-            res.send(
-                'Microsoft returned an incomplete Waterloo profile. Your account link and roles are unchanged. Try again later or contact support.'
-            );
-            return;
-        }
-
-        // A new linked account must not inherit the previous account's names or token.
-        const optional = { givenName, surname, refreshToken };
-        const unset: Record<string, 1> = {};
-        for (const key of ['givenName', 'surname', 'refreshToken'] as const) {
-            const value = optional[key];
-            if (typeof value === 'string' && value.trim()) profile[key] = value;
-            else unset[key] = 1;
-        }
-        // A replacement, expiry or another callback can win while Graph is responding.
-        const result = await UserModel.updateOne(
-            { _id: pending._id, ...pendingSignIn(state, browser) },
-            { $set: profile, $unset: { ...unset, verifyLinkHash: 1, verifyStateHash: 1 } }
+    const profile = await microsoftProfile(settings, code, attempt);
+    if (!profile) {
+        return res.send(
+            'Microsoft returned an incomplete Waterloo profile. Your account link and roles are unchanged. Try again later or contact support.'
         );
-        if (!result.matchedCount) {
-            res.send(invalidLink);
-            return;
-        }
-    } catch (error) {
-        req.log.error({ error: error instanceof Error ? error.name : 'Unknown error' }, 'Could not complete Microsoft verification');
-        res.send(
-            `We ran into an error verifying your account. Please try again later or join the support server for help: https://discord.gg/KHByMmrrw2`
-        );
-        return;
     }
+    if (!(await saveVerifiedProfile(attempt.linkHash, profile))) return res.send(invalidLink);
 
-    // A saved profile completes sign-in. Discord can take much longer than the browser request.
-    res.send("You've been verified successfully! You can close this window and return to Discord.");
+    // Refreshing the result must not replay the callback or start a second role sync.
+    res.redirect(303, '/verified');
     try {
-        await assignAllRoles(req.client, discordId);
+        await assignAllRoles(req.client, profile.discordId);
     } catch (error) {
         req.log.error(error, 'Could not synchronize roles after account linking');
     }
-}
+});
+
+router.get('/verified', (_req, res) => {
+    res.send(
+        'Your Waterloo account is linked. You can return to Discord. Roles may take a moment to update. If a role is missing, run /verify in that server.'
+    );
+});
+
+router.use((error: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (res.headersSent) return next(error);
+    req.log.error({ error: error instanceof Error ? error.name : 'Unknown error' }, 'Could not complete verification');
+    res.status(503).send(`Verification is temporarily unavailable. ${retry}`);
+});
 
 export default router;

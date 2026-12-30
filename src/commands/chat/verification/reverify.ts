@@ -1,8 +1,7 @@
-import { MessageFlags, ChatInputCommandInteraction, EmbedBuilder } from 'discord.js';
+import type { ChatInputCommandInteraction } from 'discord.js';
 import Client from '#src/Client';
 import { ChatCommand } from '../ChatCommand';
-import { GuildConfigCache } from '#util/guildConfigCache';
-import { sendVerificationLink } from '#util/verification';
+import { sendVerificationReplies } from '#util/verification';
 
 export class ReVerify extends ChatCommand {
     constructor(client: Client) {
@@ -16,16 +15,7 @@ export class ReVerify extends ChatCommand {
         });
     }
 
-    async execute(interaction: ChatInputCommandInteraction): Promise<void> {
-        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-
-        const config = await GuildConfigCache.fetchConfig(interaction.guild?.id);
-        if (interaction.guild && config.enableVerification === false) {
-            const embed = new EmbedBuilder().setDescription('This server does not have verification enabled.').setColor('Yellow');
-            await interaction.editReply({ embeds: [embed] });
-            return;
-        }
-
-        await sendVerificationLink(interaction, true);
+    execute(interaction: ChatInputCommandInteraction): Promise<void> {
+        return sendVerificationReplies(this.client, interaction, 'reverify');
     }
 }

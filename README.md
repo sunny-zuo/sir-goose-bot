@@ -54,7 +54,8 @@ Use `npm ci` for the locked dependency set. The project disables install scripts
 - Use a supported MongoDB deployment. The [MongoDB driver requires server version 4.4 or later](https://www.mongodb.com/docs/drivers/node/current/reference/upgrade/). The database user needs permission to create indexes. Startup waits for a unique index that limits each Discord user to one pending link.
 - Existing **Request Verification Link** buttons in servers keep working. Server admins do not need to repost anything or change settings. Existing profiles, imported roster hashes and assigned roles carry over.
 - Deploy the bot and web routes together. Personal **Verify** links sent in DMs before the upgrade open a recovery page. Members can request a fresh link with `/verify`, or `/reverify` if already linked.
-- Each link works for six hours from issue, until replaced, or until a successful sign-in, whichever comes first. Finish Microsoft sign-in in the same browser with cookies enabled. Keep verification URLs, OAuth queries and cookies out of reverse proxy logs.
+- If Discord blocks a DM, Sir Goose shows the same **Verify** button in a private reply. Members can open a link in more than one tab. The first successful sign-in consumes it. Requesting a replacement or reaching six hours from issue also invalidates it.
+- Sir Goose uses one-time OAuth state and [PKCE](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow) without browser cookies or local storage. [Microsoft manages its own sign-in cookies](https://learn.microsoft.com/en-us/entra/identity/authentication/concept-authentication-web-browser-cookies). Keep verification URLs, OAuth queries and credentials out of reverse proxy logs.
 - The app no longer reads `AES_PASSPHRASE`. Keep the previous setting available if you need to roll back the release.
 
 ## Production Deployment on Oracle Cloud

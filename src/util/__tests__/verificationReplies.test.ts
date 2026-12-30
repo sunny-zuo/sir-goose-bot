@@ -1,3 +1,7 @@
+import { Verify } from '#commands/chat/verification/verify';
+import { ReVerify } from '#commands/chat/verification/reverify';
+import { GuildConfigCache } from '#util/guildConfigCache';
+import { logger } from '#util/logger';
 import { Modlog } from '#util/modlog';
 import { VERIFICATION_GUIDE_URL } from '#util/constants';
 import { GuildMemberAddEventHandler } from '#src/events/guildMemberAddEventHandler';
@@ -9,18 +13,30 @@ import { sendVerificationReplies } from '#util/verification';
 import UserModel from '#models/user.model';
 
 jest.mock('#util/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
+jest.mock('#util/guildConfigCache', () => ({
+    GuildConfigCache: { fetchConfig: jest.fn().mockResolvedValue({ enableVerification: true }) },
+}));
 jest.mock('#models/user.model', () => ({ findOne: jest.fn(), updateOne: jest.fn() }));
 
 const client = {} as Client;
 function request(inGuild = true) {
     const editReply = jest.fn().mockResolvedValue(undefined);
     const send = jest.fn().mockResolvedValue(undefined);
+    const deferReply = jest.fn().mockResolvedValue(undefined);
     const interaction = {
+        deferReply,
+        ephemeral: true,
         user: { id: 'student', send },
         guild: inGuild ? { id: 'guild' } : null,
         editReply,
     } as unknown as ChatInputCommandInteraction;
-    return { interaction, send, editReply, response: () => editReply.mock.calls[editReply.mock.calls.length - 1][0].embeds[0].data };
+    return {
+        interaction,
+        send,
+        editReply,
+        deferReply,
+        response: () => editReply.mock.calls[editReply.mock.calls.length - 1][0].embeds[0].data,
+    };
 }
 
 afterEach(() => {
@@ -136,37 +152,140 @@ describe('a linked student running /verify in DMs', () => {
     });
 });
 
-it.each([true, false])('handles a previously posted server verification button (DMs enabled = %s)', async (canSend) => {
-    const env = process.env;
-    process.env = { ...env, SERVER_URI: 'https://example.com' };
-    try {
-        const sync = jest.spyOn(roles, 'assignGuildRoles').mockResolvedValue({ success: false, error: 'incomplete-profile' });
-        jest.spyOn(Modlog, 'logUserAction').mockResolvedValue(undefined);
-        const { interaction, send, response } = request();
-        if (!canSend) send.mockRejectedValueOnce(new Error('DMs disabled'));
+describe('verification link delivery', () => {
+    const originalEnv = process.env;
+    const verify = new Verify(client);
+    const reverify = new ReVerify(client);
+    const buttons = new ButtonInteractionCreateEventHandler(client).buttonInteractionHandlers;
+    const requestButton = (interaction: ChatInputCommandInteraction) =>
+        buttons.get('requestVerificationLink')!.execute(interaction as unknown as ButtonInteraction);
+    const cases = [
+        { entry: 'existing server button', run: requestButton },
+        { entry: '/verify', run: (interaction: ChatInputCommandInteraction) => verify.execute(interaction) },
+        { entry: '/reverify', run: (interaction: ChatInputCommandInteraction) => reverify.execute(interaction) },
+    ];
 
-        // This ID is embedded in messages that admins have already posted.
-        const buttons = new ButtonInteractionCreateEventHandler(client).buttonInteractionHandlers;
-        const deferReply = jest.fn();
-        await buttons.get('requestVerificationLink')!.execute({ ...interaction, deferReply } as unknown as ButtonInteraction);
+    beforeEach(() => {
+        process.env = { ...originalEnv, SERVER_URI: 'https://example.com' };
+        jest.spyOn(roles, 'assignGuildRoles').mockResolvedValue({ success: false, error: 'incomplete-profile' });
+        jest.spyOn(Modlog, 'logUserAction').mockResolvedValue(undefined);
+    });
+
+    afterEach(() => {
+        process.env = originalEnv;
+    });
+
+    it.each(cases)('keeps the normal DM flow for $entry', async ({ entry, run }) => {
+        const { interaction, deferReply, send, response, editReply } = request();
+        await run(interaction);
         expect(deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
-        expect(sync).toHaveBeenCalledWith(interaction.guild, interaction.user.id, { kind: 'verify' });
-        expect(UserModel.updateOne).toHaveBeenCalledWith(
-            { discordId: 'student' },
-            expect.objectContaining({
-                $set: { verifyRequestedAt: expect.any(Date), verifyRequestedServerId: 'guild', verifyLinkHash: expect.any(String) },
-                $unset: { verifyStateHash: 1 },
-            }),
-            { upsert: true }
-        );
+        if (entry === '/reverify') expect(roles.assignGuildRoles).not.toHaveBeenCalled();
+        else expect(roles.assignGuildRoles).toHaveBeenCalledWith(interaction.guild, interaction.user.id, { kind: 'verify' });
+        expect(UserModel.updateOne).toHaveBeenCalledTimes(1);
         expect(send).toHaveBeenCalledTimes(1);
         const dm = send.mock.calls[0][0];
         expect(dm.embeds[0].toJSON().description).not.toMatch(/expir|hours?/i);
         expect(dm.components[0].toJSON().components[0].url).toMatch(/^https:\/\/example\.com\/verify\/[\w-]{43}$/);
-        expect(response().title).toBe(canSend ? 'Verification link sent' : 'Unable to send verification link');
-    } finally {
-        process.env = env;
-    }
+        expect(response().title).toBe('Verification link sent');
+        expect(editReply.mock.calls[0][0].components).toBeUndefined();
+    });
+
+    it.each(cases)('shows the same button privately if $entry cannot deliver a DM', async ({ run }) => {
+        const { interaction, deferReply, send, editReply, response } = request();
+        send.mockRejectedValueOnce(new Error('DMs disabled'));
+        await run(interaction);
+        expect(deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+        expect(deferReply.mock.invocationCallOrder[0]).toBeLessThan(send.mock.invocationCallOrder[0]);
+        expect(UserModel.updateOne).toHaveBeenCalledTimes(1);
+        expect(send).toHaveBeenCalledTimes(1);
+        const original = send.mock.calls[0][0];
+        expect(editReply).toHaveBeenCalledWith(original);
+        expect(response().title).toBe('Verification Link');
+        expect(JSON.stringify(jest.mocked(Modlog.logUserAction).mock.calls)).not.toContain('/verify/');
+    });
+
+    it('never issues or posts a personal URL without a private reply', async () => {
+        const { interaction, send, editReply, response } = request();
+        await reverify.execute(Object.assign(interaction, { ephemeral: false }));
+        expect(UserModel.updateOne).not.toHaveBeenCalled();
+        expect(send).not.toHaveBeenCalled();
+        expect(JSON.stringify(editReply.mock.calls)).not.toContain('/verify/');
+        expect(response().description).toContain('/reverify');
+    });
+
+    it('replies in place when verification starts in a DM', async () => {
+        const { interaction, editReply, send } = request(false);
+        (UserModel.findOne as jest.Mock).mockReturnValue({ lean: () => Promise.resolve(null) });
+        await verify.execute(interaction);
+        expect(send).not.toHaveBeenCalled();
+        expect(editReply.mock.calls[0][0].components[0].toJSON().components[0].url).toContain('https://example.com/verify/');
+        expect(Modlog.logUserAction).not.toHaveBeenCalled();
+    });
+
+    it('shares one delayed DM between overlapping requests and allows a fresh request afterwards', async () => {
+        const first = request();
+        const second = request();
+        const started = Promise.withResolvers<void>();
+        const finish = Promise.withResolvers<void>();
+        first.send.mockImplementationOnce(() => {
+            started.resolve();
+            return finish.promise;
+        });
+
+        const button = requestButton(first.interaction);
+        await started.promise;
+        const slash = reverify.execute(second.interaction);
+        await new Promise((resolve) => setImmediate(resolve));
+        finish.resolve();
+        await Promise.all([button, slash]);
+
+        expect(UserModel.updateOne).toHaveBeenCalledTimes(1);
+        expect(first.send).toHaveBeenCalledTimes(1);
+        expect(second.send).not.toHaveBeenCalled();
+        expect(first.response().title).toBe('Verification link sent');
+        expect(second.response().title).toBe('Verification link sent');
+        await reverify.execute(second.interaction);
+        expect(UserModel.updateOne).toHaveBeenCalledTimes(2);
+        expect(second.send).toHaveBeenCalledTimes(1);
+        expect(second.send.mock.calls[0][0].components[0].toJSON()).not.toEqual(first.send.mock.calls[0][0].components[0].toJSON());
+    });
+
+    it('gives different people separate buttons even when requests overlap', async () => {
+        const a = request();
+        const b = request();
+        Object.assign(b.interaction.user, { id: 'different-student' });
+        await Promise.all([verify.execute(a.interaction), verify.execute(b.interaction)]);
+        expect(UserModel.updateOne).toHaveBeenCalledTimes(2);
+        expect(a.send.mock.calls[0][0].components[0].toJSON()).not.toEqual(b.send.mock.calls[0][0].components[0].toJSON());
+    });
+
+    it('recovers from a failed issue without leaking details or leaving a pending delivery', async () => {
+        const { interaction, send, response } = request();
+        (UserModel.updateOne as jest.Mock).mockRejectedValueOnce(new Error('sensitive database error'));
+        await verify.execute(interaction);
+        expect(response().description).toContain('/verify');
+        expect(send).not.toHaveBeenCalled();
+        expect(JSON.stringify(jest.mocked(logger.error).mock.calls)).not.toContain('sensitive database error');
+        await verify.execute(interaction);
+        expect(send).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers privately when guild settings cannot be loaded', async () => {
+        const { interaction, send, response } = request();
+        jest.mocked(GuildConfigCache.fetchConfig).mockRejectedValueOnce(new Error('unavailable'));
+        await reverify.execute(interaction);
+        expect(response().description).toContain('/reverify');
+        expect(send).not.toHaveBeenCalled();
+    });
+
+    it('keeps disabled servers disabled', async () => {
+        const { interaction, send, response } = request();
+        (GuildConfigCache.fetchConfig as jest.Mock).mockResolvedValueOnce({ enableVerification: false });
+        await requestButton(interaction);
+        expect(response().description).toContain('does not have verification enabled');
+        expect(send).not.toHaveBeenCalled();
+        expect(UserModel.updateOne).not.toHaveBeenCalled();
+    });
 });
 
 it('uses readable role names in a welcome DM', async () => {

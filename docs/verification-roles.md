@@ -19,7 +19,9 @@ In a server, `/verify` syncs your roles if your profile or overrides qualify. In
 
 If a role update fails or is blocked, the DM names up to five affected servers. Run `/verify` in one of those servers for a private explanation. Sir Goose leaves a server unnamed when the lookup fails and suggests trying again later. If you have no servers using verification, the reply links to the setup guide.
 
-After Sir Goose saves your Microsoft profile, you can return to Discord while your roles update. Use `/reverify` to link or refresh your Microsoft account even when overrides apply. An incomplete response from Microsoft leaves your previous link and roles intact.
+If Sir Goose can't send you a DM, your **Verify** button appears in a private reply instead. Keep the link private and only use a link you requested yourself.
+
+After Sir Goose saves your Microsoft profile, you can return to Discord while your roles update. If a role is missing, run `/verify` in that server. Use `/reverify` to link or refresh your Microsoft account even when overrides apply. An incomplete response from Microsoft leaves your previous link and roles intact.
 
 ### Example
 

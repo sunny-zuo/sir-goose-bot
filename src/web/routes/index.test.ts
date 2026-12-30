@@ -1,3 +1,4 @@
+import { hash } from 'node:crypto';
 import { once } from 'node:events';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -29,7 +30,8 @@ const old = {
     refreshToken: 'old-token',
 };
 const graph = { userPrincipalName: 'new@uwaterloo.ca', department: 'CS', createdDateTime: '2023-06-02T00:00:00Z' };
-const success = "You've been verified successfully! You can close this window and return to Discord.";
+const success =
+    'Your Waterloo account is linked. You can return to Discord. Roles may take a moment to update. If a role is missing, run /verify in that server.';
 const syncResult = { changed: 1, unchanged: 0, blocked: 0, failed: 0, skipped: 0, noMatch: 0, affectedServers: [] };
 const sync = jest.mocked(assignAllRoles);
 const request = globalThis.fetch;
@@ -68,8 +70,8 @@ beforeEach(async () => {
 
 afterEach(() => jest.restoreAllMocks());
 
-function visit(link: string) {
-    return request(origin + new URL(link).pathname, { redirect: 'manual' });
+function visit(link: string, method = 'GET') {
+    return request(origin + new URL(link).pathname, { redirect: 'manual', method });
 }
 
 async function begin(link?: string) {
@@ -77,20 +79,33 @@ async function begin(link?: string) {
     const redirect = await visit(url);
     expect(redirect.status).toBe(302);
     const location = new URL(redirect.headers.get('location')!);
-    const cookie = redirect.headers.get('set-cookie')!;
+    expect(redirect.headers.has('set-cookie')).toBe(false);
+    expect(redirect.headers.get('cache-control')).toBe('no-store');
+    expect(redirect.headers.get('referrer-policy')).toBe('no-referrer');
     const state = location.searchParams.get('state')!;
-    return { url, location, cookie: cookie.split(';')[0], setCookie: cookie, state };
+    return { url, location, state };
 }
 
-function complete({ cookie, state }: { cookie: string; state: string }, query = 'code=test-code') {
-    return request(`${origin}/authorize?${query}&state=${state}`, { headers: { Cookie: `other=abc; ${cookie}` } }).then((r) => r.text());
+function callback({ state }: { state: string }, query = 'code=test-code', method = 'GET') {
+    return request(`${origin}/authorize?${query}&state=${state}`, { redirect: 'manual', method });
+}
+
+async function complete(session: { state: string }, query?: string) {
+    const response = await callback(session, query);
+    expect(response.headers.has('set-cookie')).toBe(false);
+    if (response.status !== 303) return response.text();
+    expect(response.headers.get('location')).toBe('/verified');
+    await response.body?.cancel();
+    const page = await request(origin + '/verified');
+    expect(page.headers.has('set-cookie')).toBe(false);
+    return page.text();
 }
 
 function microsoftReturns(profile: object) {
     provider.mockResolvedValueOnce(Response.json({ access_token: 'test-access-token' })).mockResolvedValueOnce(Response.json(profile));
 }
 
-it('redirects with separate browser and provider secrets and does not log credentials', async () => {
+it('uses a separate state and S256 PKCE challenge without cookies or logging credentials', async () => {
     const session = await begin();
     const linkToken = session.url.split('/').at(-1)!;
     expect(linkToken).toMatch(/^[\w-]{43}$/);
@@ -98,9 +113,8 @@ it('redirects with separate browser and provider secrets and does not log creden
     expect(session.location.searchParams.get('redirect_uri')).toBe('https://example.com/authorize');
     expect(session.location.href).not.toContain(linkToken);
     expect(session.state).toMatch(/^[\w-]{43}$/);
-    expect(session.setCookie).toContain('HttpOnly');
-    expect(session.setCookie).toContain('Secure');
-    expect(session.setCookie).toContain('SameSite=Lax');
+    expect(session.location.searchParams.get('code_challenge_method')).toBe('S256');
+    expect(session.location.href).not.toContain('test-secret');
     const stored = JSON.stringify(await UserModel.collection.findOne({ discordId }));
     expect(stored).not.toContain(linkToken);
     expect(stored).not.toContain(session.state);
@@ -108,10 +122,15 @@ it('redirects with separate browser and provider secrets and does not log creden
     const [url, options] = provider.mock.calls[0];
     expect(url).toBe('https://login.microsoftonline.com/test/oauth2/v2.0/token');
     expect(options?.method).toBe('POST');
-    expect((options?.body as URLSearchParams).get('code')).toBe('test-code');
+    const form = options?.body as URLSearchParams;
+    expect(form.get('code')).toBe('test-code');
+    const verifier = form.get('code_verifier')!;
+    expect(verifier).toMatch(/^[\w-]{43}$/);
+    expect(session.location.href).not.toContain(verifier);
+    expect(session.location.searchParams.get('code_challenge')).toBe(hash('sha256', verifier, 'base64url'));
     expect(provider.mock.calls[1][1]?.headers).toEqual({ Authorization: 'Bearer test-access-token' });
     expect(mockLogs.length).toBeGreaterThan(0);
-    for (const value of [linkToken, session.state, session.cookie.split('=')[1], 'test-code', 'test-secret', 'test-access-token']) {
+    for (const value of [linkToken, session.state, verifier, 'test-code', 'test-secret', 'test-access-token']) {
         expect(mockLogs.join('')).not.toContain(value);
     }
 });
@@ -122,28 +141,93 @@ it('links a first-time user without exposing pending credentials on ordinary pro
     const unverified = await UserModel.findOne({ discordId }).lean();
     expect(unverified?.verified).toBe(false);
     expect(unverified).not.toHaveProperty('verifyLinkHash');
-    expect(unverified).not.toHaveProperty('verifyStateHash');
+    expect(unverified).not.toHaveProperty('verifyAttempts');
     expect(await complete(session)).toBe(success);
     const users = await UserModel.find({ discordId }).lean();
     expect(users).toHaveLength(1);
     expect(users[0]).toMatchObject({ verified: true, uwid: 'new' });
 });
 
-it('rejects retired buttons, missing cookies, different browsers and mismatched state before calling Microsoft', async () => {
+it('rejects retired buttons, absent, malformed or unknown state before calling Microsoft', async () => {
     expect(await (await visit('https://example.com/verify/old-link')).text()).toContain('/verify');
     const session = await begin();
-    expect(await complete({ ...session, cookie: '' })).toContain('same browser');
-    expect(await complete({ ...session, cookie: session.cookie + 'x' })).toContain('/verify');
-    expect(await complete({ ...session, state: 'wrong' })).toContain('/verify');
+    expect(await (await request(origin + '/authorize?code=test')).text()).toContain('/verify');
+    expect(await complete({ state: 'wrong' })).toContain('/verify');
+    expect(await complete({ state: 'x'.repeat(43) })).toContain('/verify');
+    expect(await complete(session, 'code=test&state=another')).toContain('/verify');
     expect(provider).not.toHaveBeenCalled();
     expect(await complete(session)).toBe(success);
+});
+
+it('ignores HEAD probes on both endpoints without starting or consuming an attempt', async () => {
+    const url = await issueVerificationLink(discordId);
+    expect((await visit(url, 'HEAD')).status).toBe(204);
+    const untouched = await UserModel.collection.findOne({ discordId });
+    expect(untouched?.verifiedClickedAt).toBeUndefined();
+    expect(untouched?.verifyAttempts).toBeUndefined();
+    const session = await begin(url);
+    expect((await visit(url, 'HEAD')).status).toBe(204);
+    expect((await callback(session, 'code=test', 'HEAD')).status).toBe(204);
+    expect(provider).not.toHaveBeenCalled();
+    expect(await complete(session)).toBe(success);
+});
+
+it.each([0, 1])('lets tab %i finish first and retires the other attempt', async (winner) => {
+    const first = await begin();
+    const second = await begin(first.url);
+    expect(first.state).not.toBe(second.state);
+    const challenge = (session: typeof first) => session.location.searchParams.get('code_challenge');
+    expect(challenge(first)).not.toBe(challenge(second));
+
+    const tabs = [first, second];
+    expect(await complete(tabs[winner])).toBe(success);
+    const form = provider.mock.calls[0][1]?.body as URLSearchParams;
+    expect(hash('sha256', form.get('code_verifier')!, 'base64url')).toBe(challenge(tabs[winner]));
+    expect(await complete(tabs[1 - winner])).toContain('/verify');
+    expect(provider).toHaveBeenCalledTimes(2);
+    expect(sync).toHaveBeenCalledTimes(1);
+});
+
+it('keeps pending attempts bounded for a repeatedly opened link', async () => {
+    const first = await begin();
+    for (let i = 0; i < 8; i++) await begin(first.url);
+    const latest = await begin(first.url);
+    const user = await UserModel.collection.findOne({ discordId });
+    expect(user?.verifyAttempts).toHaveLength(8);
+    expect(await complete(first)).toContain('/verify');
+    expect(await complete(latest)).toBe(success);
+});
+
+it('allows a second open during the token exchange without cancelling the first sign-in', async () => {
+    const session = await begin();
+    provider.mockImplementationOnce(async () => {
+        await begin(session.url);
+        return Response.json({ access_token: 'token' });
+    });
+    expect(await complete(session)).toBe(success);
+    expect(sync).toHaveBeenCalledTimes(1);
+});
+
+it('refreshes the clean success page without repeating the exchange or role sync', async () => {
+    const response = await callback(await begin());
+    expect(response.status).toBe(303);
+    expect(response.headers.get('location')).toBe('/verified');
+    expect(response.headers.has('set-cookie')).toBe(false);
+    await response.body?.cancel();
+    for (let i = 0; i < 2; i++) {
+        const page = await request(origin + '/verified');
+        expect(page.headers.has('set-cookie')).toBe(false);
+        expect(await page.text()).toBe(success);
+    }
+    expect(provider).toHaveBeenCalledTimes(2);
+    expect(sync).toHaveBeenCalledTimes(1);
 });
 
 it('keeps one user and one valid button when first-time requests overlap', async () => {
     await UserModel.deleteMany({});
     const links = await Promise.all(Array.from({ length: 6 }, () => issueVerificationLink(discordId)));
     expect(await UserModel.countDocuments({ discordId })).toBe(1);
-    const responses = await Promise.all(links.map(visit));
+    const responses = await Promise.all(links.map((link) => visit(link)));
     expect(responses.filter((response) => response.status === 302)).toHaveLength(1);
     await Promise.all(responses.map((response) => response.body?.cancel()));
 });
@@ -173,6 +257,18 @@ it('expires exactly six hours after issue, even when the link was opened later',
     expect(await UserModel.findOne({ discordId }).lean()).toMatchObject(old);
 });
 
+it('checks expiry again after talking to Microsoft', async () => {
+    const session = await begin();
+    const issued = (await UserModel.findOne({ discordId }).lean())!.verifyRequestedAt!;
+    provider.mockImplementationOnce(() => {
+        jest.spyOn(Date, 'now').mockReturnValue(issued.getTime() + 6 * 60 * 60 * 1000);
+        return Promise.resolve(Response.json({ access_token: 'token' }));
+    });
+    expect(await complete(session)).toContain('expired');
+    expect(await UserModel.findOne({ discordId }).lean()).toMatchObject(old);
+    expect(sync).not.toHaveBeenCalled();
+});
+
 it('does not overwrite a profile if a new link is requested while Microsoft responds', async () => {
     const session = await begin();
     provider.mockImplementationOnce(async () => {
@@ -189,11 +285,59 @@ it('allows only one successful callback and one role sync, even with concurrent 
     const responses = await Promise.all([complete(session), complete(session, 'code=second-code')]);
     expect(responses.filter((text) => text === success)).toHaveLength(1);
     expect(await complete(session)).toContain('/verify');
+    expect(provider).toHaveBeenCalledTimes(2);
     expect(await (await visit(session.url)).text()).toContain('/verify');
     expect(sync).toHaveBeenCalledTimes(1);
     const user = await UserModel.collection.findOne({ discordId });
     expect(user?.verifyLinkHash).toBeUndefined();
-    expect(user?.verifyStateHash).toBeUndefined();
+    expect(user?.verifyAttempts).toBeUndefined();
+});
+
+it('commits one profile across simultaneous valid tabs', async () => {
+    const first = await begin();
+    const second = await begin(first.url);
+    const results = await Promise.all([complete(first), complete(second, 'code=other-code')]);
+    expect(results.filter((text) => text === success)).toHaveLength(1);
+    expect(sync).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+    ['error=access_denied', 'cancelled'],
+    ['error=temporarily_unavailable&error_description=private', 'Microsoft sign-in is temporarily unavailable'],
+    ['error=server_error&code=test-code', 'Microsoft sign-in is temporarily unavailable'],
+    ['error=unknown', 'Microsoft couldn’t'],
+    ['code=', 'interrupted'],
+])('handles %s without consuming the link or retrying the same state', async (query, message) => {
+    const first = await begin();
+    const second = await begin(first.url);
+    const result = await complete(first, query);
+    expect(result).toContain(message);
+    expect(result).toContain('Discord');
+    expect(result).not.toContain('private');
+    expect(await complete(first)).toContain('/verify');
+    expect(provider).not.toHaveBeenCalled();
+    expect(await complete(second)).toBe(success);
+});
+
+it('handles database failures on entry and callback without exposing details or losing the link', async () => {
+    const url = await issueVerificationLink(discordId);
+    const unavailable = () => {
+        throw new Error('sensitive database details');
+    };
+    jest.spyOn(UserModel, 'updateOne').mockImplementationOnce(unavailable);
+    const entry = await visit(url);
+    expect(entry.status).toBe(503);
+    expect(await entry.text()).toContain('select Verify');
+    const session = await begin(url);
+    jest.spyOn(UserModel, 'findOneAndUpdate').mockImplementationOnce(unavailable);
+    const response = await callback(session);
+    expect(response.status).toBe(503);
+    const message = await response.text();
+    expect(message).toContain('select Verify');
+    expect(message + mockLogs.join('')).not.toContain('sensitive database details');
+    expect(await UserModel.findOne({ discordId }).lean()).toMatchObject(old);
+    expect(provider).not.toHaveBeenCalled();
+    expect(await complete(await begin(url))).toBe(success);
 });
 
 it('allows retry after cancellation or provider failure without replacing the previous profile', async () => {
@@ -201,7 +345,7 @@ it('allows retry after cancellation or provider failure without replacing the pr
     expect(await complete(session, 'error=access_denied')).toContain('cancelled');
     expect(provider).not.toHaveBeenCalled();
     provider.mockResolvedValueOnce(Response.json({ error: 'sensitive-response' }, { status: 400 }));
-    expect(await complete(await begin(session.url))).toContain('error verifying');
+    expect(await complete(await begin(session.url))).toContain('temporarily unavailable');
     expect(mockLogs.join('')).not.toContain('sensitive-response');
     expect(await UserModel.findOne({ discordId }).lean()).toMatchObject(old);
     expect(sync).not.toHaveBeenCalled();

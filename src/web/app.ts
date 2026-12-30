@@ -4,7 +4,6 @@ import pinoHttp from 'pino-http';
 import { logger } from '#util/logger';
 import Client from '#src/Client';
 import indexRouter from './routes/index';
-import verifyRouter from './routes/verify';
 
 declare module 'express-serve-static-core' {
     interface Request {
@@ -45,7 +44,6 @@ export class WebApp {
             next();
         });
         app.use('/', indexRouter);
-        app.use('/verify', verifyRouter);
     }
 
     init(): void {

@@ -12,7 +12,7 @@ export interface User {
     refreshToken?: string;
     verifyRequestedAt?: Date;
     verifyLinkHash?: string;
-    verifyStateHash?: string;
+    verifyAttempts?: { stateHash: string; verifier: string }[];
     verifyRequestedServerId?: Snowflake;
     verifiedAt?: Date;
     verifiedClickedAt?: Date;
@@ -30,7 +30,11 @@ const schema = new Schema<User>(
         refreshToken: String,
         verifyRequestedAt: Date,
         verifyLinkHash: { type: String, select: false, index: true, sparse: true },
-        verifyStateHash: { type: String, select: false, index: true, sparse: true },
+        verifyAttempts: {
+            type: [{ _id: false, stateHash: { type: String, required: true }, verifier: { type: String, required: true } }],
+            select: false,
+            default: undefined,
+        },
         verifyRequestedServerId: String,
         verifiedAt: Date,
         verifiedClickedAt: Date,
@@ -39,6 +43,8 @@ const schema = new Schema<User>(
         timestamps: true,
     }
 );
+
+schema.index({ 'verifyAttempts.stateHash': 1 }, { sparse: true });
 
 // Concurrent first requests can both try to insert a profile. Protect pending links
 // without requiring historical profiles to be deduplicated during this rollout.
