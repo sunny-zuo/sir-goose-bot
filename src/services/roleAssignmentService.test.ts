@@ -1,4 +1,8 @@
-import { Guild, RESTJSONErrorCodes } from 'discord.js';
+import { Guild, type GuildMember, RESTJSONErrorCodes, type Role } from 'discord.js';
+import { GuildMemberAddEventHandler } from '#src/events/guildMemberAddEventHandler';
+import { RoleUpdateEventHandler } from '#src/events/roleUpdateEventHandler';
+import { RoleDeleteEventHandler } from '#src/events/roleDeleteEventHandler';
+import { serializeVerificationRules } from '#util/verificationRules';
 import { MongoMemoryServer } from 'mongodb-memory-server-core';
 import { connect, connection } from 'mongoose';
 import GuildConfigModel from '#models/guildConfig.model';
@@ -212,6 +216,44 @@ describe('verification adapter', () => {
         current.clear();
         await assignGuildRoles(guild, discordId);
         expect([...current.keys()]).toEqual(['waiting']);
+    });
+
+    it('grants unverified roles on join and removes them on sign-in even without a verified rule', async () => {
+        const config = await GuildConfigModel.findOne({ guildId }).orFail();
+        config.verificationRules = { baseYear: -1, rules: [], unverified: verificationRules.unverified };
+        await config.save();
+        const { guild, member, current, remove } = discord('manual');
+        const send = jest.fn().mockResolvedValue(undefined);
+        const joining = Object.assign(member, { send }) as unknown as GuildMember;
+        await new GuildMemberAddEventHandler({} as Client).execute(joining);
+        expect([...current.keys()]).toEqual(['manual', 'waiting']);
+        expect(send).not.toHaveBeenCalled();
+
+        await UserModel.create(profile);
+        await assignGuildRoles(guild, discordId, { kind: 'verify' });
+        expect([...current.keys()]).toEqual(['manual']);
+        expect(remove).toHaveBeenCalledTimes(1);
+    });
+
+    it('exports a renamed unverified role and stops writes when the role is deleted', async () => {
+        const { guild, roles, add, remove } = discord('manual');
+        const original = { ...roles.get('waiting'), guild } as Role;
+        const renamed = { ...original, name: 'Newcomer' } as Role;
+        const log = jest.spyOn(Modlog, 'logInfoMessage').mockResolvedValue(undefined);
+        await new RoleUpdateEventHandler({} as Client).updateVerificationRules(original, renamed);
+        const saved = await GuildConfigCache.fetchConfig(guild.id, true);
+        expect(JSON.parse(serializeVerificationRules(saved.verificationRules)).unverified.roles).toEqual(['Newcomer']);
+
+        roles.delete('waiting');
+        await new RoleDeleteEventHandler({} as Client).checkVerificationRules(renamed);
+        expect(log.mock.calls.at(-1)?.[2]).toContain('Newcomer');
+        expect(await assignGuildRoles(guild, discordId)).toMatchObject({
+            success: false,
+            error: 'unmanageable-roles',
+            missing: [{ id: 'waiting', name: 'Newcomer' }],
+        });
+        expect(add).not.toHaveBeenCalled();
+        expect(remove).not.toHaveBeenCalled();
     });
 
     it('includes members who qualify by override alone in a bulk run', async () => {

@@ -22,6 +22,8 @@ Sir Goose is built using discord.js v14, with full support for slash commands an
 
 Sir Goose uses the first matching rule. A sync can remove a role someone assigned manually, so use dedicated verification roles. Bulk sync skips members who have neither a linked profile nor a complete override. [See examples, override precedence and the rollout checklist](docs/verification-roles.md).
 
+Use the [rule builder](https://sebot.sunnyzuo.com/) to choose departments, order rules and set **Unverified roles**. Import your current JSON from `/verifyrules` first. Saving replaces the entire ruleset. The [guide for AI assistants](https://sebot.sunnyzuo.com/llms.txt) includes department mappings and sample rules.
+
 Admins with **Manage Server** and **Manage Roles** can [manage server overrides](docs/verification-roles.md#managing-server-overrides) with `/verifyoverride` or the member menu. Review the role changes privately before confirming. The member’s linked Waterloo profile and roles in other servers stay unchanged.
 
 ## Installation

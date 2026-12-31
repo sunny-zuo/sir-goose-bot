@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { VerificationDepartmentList, type VerificationImportV2 } from '#types/Verification';
 import { verificationRulesMessage } from '../roleMessages';
 import { Collection, Role } from 'discord.js';
 import type { VerificationRules } from '#types/Verification';
@@ -24,9 +26,12 @@ it('round-trips a legacy base year and unverified role without clearing nickname
     });
 });
 
-it.each([true, false])('preserves unverified IDs omitted by the builder when editing is %s', (enabled) => {
-    const unchanged = parseRuleSet(JSON.stringify(input), roles, enabled, stored);
-    expect(unchanged).toMatchObject({ success: true, value: { rules: { unverified: stored.unverified } } });
+it('treats an omitted unverified section as an empty list, just like the builder', () => {
+    const without = parseRuleSet(JSON.stringify(input), roles, true, stored);
+    const empty = parseRuleSet(JSON.stringify({ ...input, unverified: { roles: [] } }), roles, true, stored);
+    expect(without).toEqual(empty);
+    expect(parseRuleSet(JSON.stringify(input), roles, false, stored).success).toBe(false);
+    expect(stored.unverified?.roles).toEqual([waiting]);
 });
 
 it('requires editing permission to clear or change unverified roles', () => {
@@ -102,4 +107,18 @@ it('does not convert a missing legacy year into an explicit -1 on export', () =>
 it('rejects a malformed year object without trying to coerce it to a number', () => {
     const rule = { ...input.rules[0], yearMatch: 'equal', year: { toString: 'broken' } };
     expect(parseRuleSet(JSON.stringify({ v: 2, rules: [rule] }), roles, true).success).toBe(false);
+});
+
+it('includes every bot department and importable examples in the bundled guide', () => {
+    const guide = readFileSync('src/web/public/llms.txt', 'utf8');
+    for (const { name } of VerificationDepartmentList) expect(guide).toContain(`- ${name} — `);
+    const examples = guide.split(/\r?\n/).filter((line) => line.startsWith('{'));
+    expect(examples.length).toBeGreaterThan(0);
+    for (const text of examples) {
+        const draft = JSON.parse(text) as VerificationImportV2;
+        const names = [...draft.rules.flatMap((rule) => rule.roles), ...(draft.unverified?.roles ?? [])];
+        const available = new Collection<string, Role>(names.map((name) => [name, { id: name, name, editable: true } as Role]));
+        expect(text.length).toBeLessThanOrEqual(4000);
+        expect(parseRuleSet(text, available, true)).toMatchObject({ success: true });
+    }
 });

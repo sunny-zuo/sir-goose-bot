@@ -1,5 +1,5 @@
 import { VERIFICATION_ADMIN_PERMISSIONS } from '#util/constants';
-import { ButtonInteraction, LabelBuilder, EmbedBuilder, ModalBuilder, TextInputBuilder, TextInputStyle } from 'discord.js';
+import { ButtonInteraction, LabelBuilder, EmbedBuilder, MessageFlags, ModalBuilder, TextInputBuilder, TextInputStyle } from 'discord.js';
 import { ButtonInteractionHandler } from './buttonInteractionHandler';
 import { Cooldown } from '#util/cooldown';
 import Client from '#src/Client';
@@ -20,6 +20,7 @@ export class VerifyRulesButton implements ButtonInteractionHandler {
 
         if (!member.permissions.has(VERIFICATION_ADMIN_PERMISSIONS)) {
             await interaction.reply({
+                flags: MessageFlags.Ephemeral,
                 embeds: [
                     new EmbedBuilder()
                         .setDescription('You need Manage Server and Manage Roles to update verification rules.')
@@ -33,7 +34,12 @@ export class VerifyRulesButton implements ButtonInteractionHandler {
 
         const ruleStringInput = new TextInputBuilder().setCustomId('ruleStringInput').setStyle(TextInputStyle.Paragraph).setRequired(true);
 
-        modal.addLabelComponents(new LabelBuilder().setLabel('Paste ruleset here').setTextInputComponent(ruleStringInput));
+        modal.addLabelComponents(
+            new LabelBuilder()
+                .setLabel('Paste rules from the rule builder')
+                .setDescription('This replaces all rules. Leaving out unverified roles clears them.')
+                .setTextInputComponent(ruleStringInput)
+        );
 
         await interaction.showModal(modal);
     }

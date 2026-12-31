@@ -42,11 +42,16 @@ A member who moves from SE to CS keeps Verified, loses SE and SE 2028, and keeps
 
 ### Changing rules
 
-- Review roles with `/verifyrules` or `/config`. Use unique role names when importing. Sir Goose manages Discord role IDs after import.
+1. Open `/verifyrules` or **View Rules** in `/config`. Import the complete JSON into the [rule builder](https://sebot.sunnyzuo.com/). Use unique Discord role names. Sir Goose tracks the roles by ID after import.
+2. Search by program, department or abbreviation. Some programs share a department. **Match text** also supports custom values, prefixes and partial matches. Order the rules with the handles or arrow buttons. Use **Test rules** to check a department and start year.
+3. Set **Unverified roles** for people who join before verifying. You can use them without any verified rules. When someone verifies, Sir Goose removes these roles unless their first matching rule also grants them. Unrelated roles stay untouched.
+4. Export and paste the JSON in `/verifyrules` → **Update Rules**. This replaces all rules, including unverified roles. Both a missing `unverified` section and `"unverified":{"roles":[]}` clear that list. Include at least one verified rule or unverified role. The bot preserves nickname settings.
+
+### Syncing roles after a change
+
 - **Sync now** applies the new list to linked members and members with complete overrides. **Skip** leaves roles alone until each member next syncs.
 - Removing a role's last reference releases that role. Existing holders keep it by default, which can preserve access. Check the roles listed when you save, even if you were repairing a broken rule or the new settings prevent a sync.
 - When offered, **Sync and remove old roles** also removes every listed released role from synced members, including manual grants. This option is only available at import time when the entire list fits and Sir Goose can manage it. A later `/verifyall` only manages the current list.
-- The rule builder does not yet support editing unverified roles. It omits the unverified section. Imports preserve those roles when the section is absent. When unverified editing is enabled, include `"unverified":{"roles":[]}` to clear them. When editing is disabled, attempts to change or clear them are rejected.
 - A prompt to replace a role by name shows both IDs. Confirm only if the new role should take over every reference to the previous role. A renamed, deleted or ambiguous role requires a fresh review.
 - Disabled verification, empty or invalid rules, missing or unmanageable roles, failed lookups, active bans and incomplete linked profiles without a complete override prevent role updates. Bot accounts are skipped.
 - If a rule is invalid, check the indicated rule number in `/verifyrules`. A missing role appears by saved name and ID. Replace it in the rules. For a role that still exists, check **Manage Roles** and place Sir Goose above that role.
@@ -85,6 +90,8 @@ You can revoke an override after someone leaves the server. If older data contai
 
 ## For contributors
 
+The rule builder source lives in the [sir-goose-fe repository](https://github.com/sunny-zuo/sir-goose-fe). Run `npm run check` there and copy the contents of a clean `out/` build to `src/web/public/`. Remove obsolete generated files from that directory. Keep `assets/goose.png` and the separately maintained verification pages. Test `/` and `/llms.txt` through the bot. Keep department values aligned with [VerificationDepartmentList](../src/types/Verification.ts).
+
 1. [Identity resolution](../src/verification/identity.ts) receives plain profile, import and override values. The special January through May 2020 migration maps Microsoft timestamps to 2019 in UTC. An explicit override or imported year of 2020 remains 2020.
 2. [Role planning](../src/verification/roles.ts) validates the whole configuration before selecting a rule. Comparisons ignore department case. A year condition uses the rule year or the legacy base year. Upper means an earlier entrance year and lower means a later one. Both are strict.
 3. The [guild adapter](../src/services/guildRoleRules.ts) checks Discord role availability and applies the temporary removal policy for two existing servers. The planner returns the reason, desired role IDs and changes. Add desired IDs the member lacks. Remove held IDs in the managed set that are absent from the desired set. The same role can appear in multiple rules. No caller needs previous profile attributes or an assignment history.
@@ -108,6 +115,11 @@ Run `npm test -- --runInBand` and `npm run typecheck`. The domain tests use plai
 2. Use `/deploy global` to refresh Discord’s command definitions so the `user` option on `/verifyoverride create` is optional. Previously registered commands still work with a member supplied. Server admins have no setup to repeat.
 3. In a test server, try the member menu and slash command on desktop and mobile. Check **Edit**, cancellation, a partial override, a multi-member preview, deletion, and a moderator losing **Manage Roles** before confirmation. Verify the same member’s roles in another server stay unchanged. Check that only the bot owner can use `/globaloverride`.
 4. After those checks, run `/adminconfig set key:verify-override-preview value:false`. Confirm the hint appears in `/config` on a verification-enabled server outside the allowlist. Restore `true` to restrict access again. This keeps existing overrides and assigned roles in place.
+
+#### Unverified roles
+
+- The owner can check `enable-unverified-rules` with `/adminconfig view`. A missing value or `true` enables editing. An explicit `false` blocks changes to the list while leaving assignments and saved rules in place. No server needs to reimport just because the builder changed.
+- Test a fresh import, a clear and an unverified-only ruleset. Check a join, sign-in and removal of the last qualifying override. Bulk sync skips unverified members, even when an admin chooses to remove old roles.
 
 #### Role synchronization
 

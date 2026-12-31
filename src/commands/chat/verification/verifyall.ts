@@ -70,6 +70,11 @@ export async function offerBulkSync(interaction: ChatInputCommandInteraction | M
               'Sync applies to linked accounts and complete overrides. It can remove roles assigned manually.',
           ]
         : [describeProblem(checked, retired.length ? 15 : 20)];
+    if (checked.success && checked.value.unverifiedRoleIds.length) {
+        lines.push(
+            `**Unverified roles**  ${roleMentions(checked.value.unverifiedRoleIds, 40)}\nMembers get these on join. This sync skips unverified members.`
+        );
+    }
     if (retired.length) {
         const names = roleMentions(
             retired.map((role) => role.id),
@@ -112,7 +117,8 @@ export async function offerBulkSync(interaction: ChatInputCommandInteraction | M
     const cleanup = choice.customId === 'cleanup' ? retired : [];
     const [current, roles] = await Promise.all([GuildConfigCache.fetchConfig(guild.id, true), guild.roles.fetch()]);
     if (
-        !choice.memberPermissions?.has(VERIFICATION_ADMIN_PERMISSIONS) ||
+        !choice.inCachedGuild() ||
+        !choice.member.permissions.has(VERIFICATION_ADMIN_PERMISSIONS) ||
         current.updatedAt?.getTime() !== revision ||
         !guildRoleRules(current, roles, { cleanup }).success
     ) {

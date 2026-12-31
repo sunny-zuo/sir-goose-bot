@@ -60,7 +60,8 @@ function request(action: string) {
     const choice = {
         customId: action,
         user: { id: 'admin' },
-        memberPermissions: { has: jest.fn().mockReturnValue(true) },
+        inCachedGuild: () => true,
+        member: { permissions: { has: jest.fn().mockReturnValue(true) } },
         deferUpdate: jest.fn().mockResolvedValue(undefined),
         update: jest.fn().mockResolvedValue(undefined),
         editReply: jest.fn().mockResolvedValue(progress),
@@ -70,6 +71,8 @@ function request(action: string) {
     const interaction = {
         guild,
         user: choice.user,
+        member: choice.member,
+        reply: jest.fn(),
         inCachedGuild: () => true,
         deferReply: jest.fn().mockResolvedValue(undefined),
         editReply: jest.fn().mockResolvedValue(prompt),
@@ -91,11 +94,59 @@ describe('verification configuration and bulk confirmations', () => {
         await mongo.stop();
     });
     beforeEach(async () => {
-        jest.spyOn(AdminConfigCache, 'getConfig').mockResolvedValue('false');
+        jest.spyOn(AdminConfigCache, 'getConfig').mockImplementation((_key, fallback) => Promise.resolve(fallback ?? 'false'));
         await GuildConfigModel.deleteMany({});
         await GuildConfigModel.create({ guildId, enableVerification: true, verificationRules: previous });
     });
     afterEach(() => jest.restoreAllMocks());
+
+    it('imports only unverified roles by default and removes them from linked members during sync', async () => {
+        const { interaction, remove, add, reports } = request('sync');
+        interaction.fields.getTextInputValue.mockReturnValue(JSON.stringify({ v: 2, rules: [], unverified: { roles: ['Old'] } }));
+        await new VerifyRulesModalSubmitInteractionHandler({} as Client).execute(interaction as unknown as ModalSubmitInteraction);
+
+        const saved = await GuildConfigCache.fetchConfig(guildId, true);
+        expect(saved.verificationRules?.rules).toHaveLength(0);
+        expect(saved.verificationRules?.unverified?.roles.map(({ id }) => id)).toEqual(['old']);
+        const prompt = interaction.editReply.mock.calls[0][0].embeds[0].toJSON();
+        expect(prompt.description).toContain('**Unverified roles**  <@&old>');
+        expect(prompt.description).toContain('skips unverified members');
+        expect(add).not.toHaveBeenCalled();
+        expect(remove).toHaveBeenCalledWith('old', expect.any(String));
+        expect(reports()[1].description).toContain('Updated 1 member.');
+    });
+
+    it('clears omitted unverified roles and discloses the released role without changing existing members on skip', async () => {
+        await GuildConfigModel.updateOne(
+            { guildId },
+            { $set: { 'verificationRules.rules': [], 'verificationRules.unverified.roles': [oldRole] } }
+        );
+        const { interaction, remove, add } = request('skip');
+        await new VerifyRulesModalSubmitInteractionHandler({} as Client).execute(interaction as unknown as ModalSubmitInteraction);
+        const saved = await GuildConfigCache.fetchConfig(guildId, true);
+        expect(saved.verificationRules?.unverified?.roles ?? []).toHaveLength(0);
+        expect(saved.verificationRules?.rules[0].roles[0].id).toBe('current');
+        expect(interaction.editReply.mock.calls[0][0].embeds[0].toJSON().description).toContain('**Removed from the rules**  <@&old>');
+        expect(add).not.toHaveBeenCalled();
+        expect(remove).not.toHaveBeenCalled();
+    });
+
+    it('refuses a submission when the admin lost server permissions after opening the form', async () => {
+        const { interaction } = request('sync');
+        interaction.member.permissions.has.mockReturnValue(false);
+        await new VerifyRulesModalSubmitInteractionHandler({} as Client).execute(interaction as unknown as ModalSubmitInteraction);
+        expect(interaction.reply).toHaveBeenCalledWith(expect.objectContaining({ flags: MessageFlags.Ephemeral }));
+        expect(interaction.guild.roles.fetch).not.toHaveBeenCalled();
+        expect((await GuildConfigCache.fetchConfig(guildId, true)).verificationRules?.rules[0].roles[0].id).toBe('old');
+    });
+
+    it('requires server permissions again before syncing roles', async () => {
+        const { interaction, choice } = request('sync');
+        choice.member.permissions.has.mockReturnValue(false);
+        await offerBulkSync(interaction as unknown as ChatInputCommandInteraction);
+        expect(choice.editReply).toHaveBeenCalledWith(expect.objectContaining({ content: expect.stringContaining('permissions') }));
+        expect(interaction.guild.members.fetch).not.toHaveBeenCalled();
+    });
 
     it('leaves the current rules intact if the admin flags cannot be loaded', async () => {
         const { interaction, prompt } = request('sync');
@@ -209,11 +260,13 @@ describe('verification configuration and bulk confirmations', () => {
     });
 
     it('warns about released roles even when a missing unverified role blocks sync', async () => {
+        jest.mocked(AdminConfigCache.getConfig).mockResolvedValue('false');
         await GuildConfigModel.updateOne(
             { guildId },
             { $set: { 'verificationRules.unverified.roles': [{ id: 'gone', name: 'Waiting' }] } }
         );
         const { interaction, prompt } = request('cleanup');
+        interaction.fields.getTextInputValue.mockReturnValue(JSON.stringify({ ...newRules, unverified: { roles: ['Waiting'] } }));
         const handler = new VerifyRulesModalSubmitInteractionHandler({} as Client);
         await handler.execute(interaction as unknown as ModalSubmitInteraction);
 
@@ -225,7 +278,8 @@ describe('verification configuration and bulk confirmations', () => {
         expect(interaction.guild.members.fetch).not.toHaveBeenCalled();
     });
 
-    it('leaves cached and saved rules intact on an invalid import', async () => {
+    it('leaves cached and saved rules intact when the owner disables unverified role edits', async () => {
+        jest.mocked(AdminConfigCache.getConfig).mockResolvedValue('false');
         const { interaction, prompt } = request('sync');
         interaction.fields.getTextInputValue.mockReturnValue(JSON.stringify({ ...newRules, unverified: { roles: ['Old'] } }));
         const handler = new VerifyRulesModalSubmitInteractionHandler({} as Client);

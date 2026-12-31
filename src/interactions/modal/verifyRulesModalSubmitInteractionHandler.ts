@@ -1,6 +1,6 @@
 import { VERIFICATION_ADMIN_PERMISSIONS } from '#util/constants';
 import Client from '#src/Client';
-import { EmbedBuilder, ModalSubmitInteraction } from 'discord.js';
+import { EmbedBuilder, MessageFlags, ModalSubmitInteraction } from 'discord.js';
 import { ModalSubmitInteractionHandler } from './modalInteractionHandler';
 import GuildConfigModel from '#models/guildConfig.model';
 import { offerBulkSync } from '#commands/chat/verification/verifyall';
@@ -21,12 +21,19 @@ export class VerifyRulesModalSubmitInteractionHandler implements ModalSubmitInte
 
     async execute(interaction: ModalSubmitInteraction): Promise<void> {
         if (!interaction.inCachedGuild()) return;
+        if (!interaction.member.permissions.has(VERIFICATION_ADMIN_PERMISSIONS)) {
+            await interaction.reply({
+                content: 'You need Manage Server and Manage Roles for the whole server. No rules changed.',
+                flags: MessageFlags.Ephemeral,
+            });
+            return;
+        }
         await interaction.deferReply();
 
         const { guild } = interaction;
         const inputs = await Promise.all([
             guild.roles.fetch(),
-            AdminConfigCache.getConfig(AdminConfigCache.FLAGS.ENABLE_UNVERIFIED_RULES, 'false'),
+            AdminConfigCache.getConfig(AdminConfigCache.FLAGS.ENABLE_UNVERIFIED_RULES, 'true'),
             GuildConfigModel.findOne({ guildId: guild.id }),
         ]).catch((error) => {
             logger.error(error, 'Could not load verification rule import settings');
