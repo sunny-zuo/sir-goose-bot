@@ -1,5 +1,4 @@
 import {
-    MessageFlags,
     ChatInputCommandInteraction,
     ActionRowBuilder,
     ButtonBuilder,
@@ -11,11 +10,12 @@ import {
     StringSelectMenuInteraction,
 } from 'discord.js';
 import { previewGuildRoles } from '#services/roleAssignmentService';
-import { describeProblem, roleMentions } from '#util/roleMessages';
+import { describeProblem, overrideDetails, roleMentions } from '#util/roleMessages';
 import { OverrideScope } from '#models/verificationOverride.model';
 import { findActiveOverride } from '#services/verificationOverrides';
 import { logger } from '#util/logger';
-import { renderDeleteConfirmationScreen } from './verifyOverrideDelete';
+import { overrideAccessError } from './verifyOverrideAccess';
+import { handleDeleteOverride } from './verifyOverrideDelete';
 import { catchUnknownMessage, waitForButton } from '#util/message';
 
 export async function handleViewOverride(
@@ -32,82 +32,37 @@ export async function handleViewOverride(
             ? roleMentions(preview.value.desired) || 'No roles match the current rules.'
             : describeProblem(preview);
 
+        const embed = new EmbedBuilder()
+            .setTitle(`Server override for ${targetUser.displayName}`)
+            .setThumbnail(targetUser.displayAvatarURL())
+            .setColor(override ? 'Blue' : 'Yellow')
+            .addFields({ name: 'Expected verification roles', value: roles });
         if (!override) {
-            const embed = new EmbedBuilder()
-                .setColor('Yellow')
-                .setTitle(`No Verification Override Found`)
-                .setThumbnail(targetUser.displayAvatarURL())
-                .setDescription(`${targetUser} does not have a verification override in this guild.`)
-                .addFields({
-                    name: 'Expected verification roles',
-                    value: roles,
-                })
-                .addFields({
-                    name: 'Need to create an override?',
-                    value: `Use ${inlineCode('/verifyoverride create')} to set a custom department or entrance year for this user.`,
-                    inline: false,
-                });
-
+            embed.setDescription(`${targetUser} has no override in this server. Use ${inlineCode('/verifyoverride create')} to add one.`);
             await interaction.editReply({ embeds: [embed] });
             return;
         }
 
-        // create detailed embed for override information
-        const embed = new EmbedBuilder()
-            .setColor('Blue')
-            .setTitle(`Verification Override for ${targetUser.displayName}`)
-            .setThumbnail(targetUser.displayAvatarURL());
-
-        // Add override status and details
-        embed.addFields(
-            {
-                name: 'Override Status',
-                value: 'Active',
-                inline: true,
-            },
-            {
-                name: 'Department',
-                value: inlineCode(override.department ?? '<not overridden>'),
-                inline: true,
-            },
-            {
-                name: 'Entrance Year',
-                value: inlineCode(override.o365CreatedDate?.getUTCFullYear().toString() ?? '<not overridden>'),
-                inline: true,
-            }
+        const details = overrideDetails(override.department, override.o365CreatedDate?.getUTCFullYear());
+        embed.setDescription(
+            `${targetUser}\n${details}\n\nCreated by <@${override.createdBy}> <t:${Math.floor(override.createdAt.getTime() / 1000)}:R>.`
         );
-
-        // Add creator and creation date
-        embed.addFields(
-            {
-                name: 'Created By',
-                value: `<@${override.createdBy}>`,
-                inline: true,
-            },
-            {
-                name: 'Created Date',
-                value: `<t:${Math.floor(override.createdAt.getTime() / 1000)}:F>`,
-                inline: true,
-            },
-            {
-                name: 'Expected verification roles',
-                value: roles,
-                inline: false,
-            }
+        const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+            new ButtonBuilder().setCustomId('verifyoverrideViewDelete').setLabel('Review deletion').setStyle(ButtonStyle.Danger)
         );
-
-        const deleteButton = new ButtonBuilder()
-            .setCustomId(`verifyoverrideViewDelete_${targetUser.id}`)
-            .setLabel('Delete Override')
-            .setStyle(ButtonStyle.Danger);
-        const buttonRow = new ActionRowBuilder<ButtonBuilder>().addComponents(deleteButton);
-
-        const message = await interaction.editReply({ embeds: [embed], components: [buttonRow] });
-
+        const message = await interaction.editReply({ embeds: [embed], components: [row] });
         const choice = await waitForButton(message, interaction.user.id, 10);
-        if (choice) await choice.deferReply({ flags: MessageFlags.Ephemeral });
-        await interaction.editReply({ components: [] }).catch(catchUnknownMessage);
-        if (choice) await renderDeleteConfirmationScreen(choice, targetUser, guild, override);
+        if (choice?.customId !== 'verifyoverrideViewDelete') {
+            await interaction.editReply({ components: [] }).catch(catchUnknownMessage);
+            return;
+        }
+        await choice.deferUpdate();
+        const error = await overrideAccessError(choice);
+        if (error) {
+            await choice.editReply({ content: error, embeds: [], components: [] });
+            return;
+        }
+        await handleDeleteOverride(choice, targetUser, guild);
     } catch (error) {
         logger.error(error, 'Error in handleViewSubcommand');
 

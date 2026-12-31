@@ -1,3 +1,4 @@
 import { VerifyRulesModalSubmitInteractionHandler } from './verifyRulesModalSubmitInteractionHandler';
+import { VerifyOverrideModalSubmitInteractionHandler } from './verifyOverrideModalSubmitInteractionHandler';
 
-export default [VerifyRulesModalSubmitInteractionHandler];
+export default [VerifyRulesModalSubmitInteractionHandler, VerifyOverrideModalSubmitInteractionHandler];

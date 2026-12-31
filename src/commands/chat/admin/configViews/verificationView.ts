@@ -14,6 +14,7 @@ import { Emojis, VERIFICATION_ADMIN_PERMISSIONS, VERIFICATION_GUIDE_URL } from '
 import GuildConfigModel from '#models/guildConfig.model';
 import { prepareRules } from '#src/verification/roles';
 import { describeProblem, roleManagementNotice, verificationRulesMessage } from '#util/roleMessages';
+import { overridesAvailable } from '#commands/chat/verification/verifyOverrideFlows/verifyOverrideAccess';
 
 export class VerificationView {
     static async render(interaction: MessageComponentInteraction, filter: (i: MessageComponentInteraction) => boolean): Promise<void> {
@@ -21,10 +22,12 @@ export class VerificationView {
         const rules = prepareRules(config.verificationRules);
         const state = config.enableVerification ? `${Emojis.GreenCheck} ${bold('enabled')}` : `${Emojis.RedCross} ${bold('disabled')}`;
         const summary = rules.success ? `Managed verification roles: ${rules.value.managed.size}.` : describeProblem(rules);
+        const showOverrides = config.enableVerification && (await overridesAvailable(config.guildId).catch(() => false));
+        const hint = showOverrides ? '\n\nUse `/verifyoverride` to change a member’s department or entrance year in this server.' : '';
 
         const embed = new EmbedBuilder()
             .setTitle('Verification Configuration')
-            .setDescription(`Verification is ${state}.\n\n${summary}`)
+            .setDescription(`Verification is ${state}.\n\n${summary}${hint}`)
             .setFooter({ text: roleManagementNotice })
             .setColor('Blue')
             .setTimestamp();

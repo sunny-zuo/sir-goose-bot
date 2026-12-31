@@ -12,6 +12,7 @@ export const roleManagementNotice =
 const problems = {
     disabled: 'Verification is disabled in this server.',
     'settings-changed': 'Verification settings changed. Review the rules and try again.',
+    'plan-changed': 'The expected roles changed after confirmation.',
     'no-rules': 'This server has no verification rules configured.',
     'not-a-member': 'This user is outside the server. Their roles will sync if they rejoin.',
     bot: 'Bot accounts are skipped.',
@@ -80,6 +81,10 @@ function describePlan(result: RolePreview, formatRole: (id: string) => string): 
     if (remove.length) lines.push(`Remove ${remove.map(formatRole).join(', ')}.`);
     if (!add.length && !remove.length) lines.push('No role changes.');
     return lines.join(' ');
+}
+
+export function overrideDetails(department: string | undefined, entranceYear: number | undefined) {
+    return `Department: ${inlineCode(department ?? 'Unchanged')}\nEntrance year: ${inlineCode(entranceYear?.toString() ?? 'Unchanged')}`;
 }
 
 export function overrideRoleChanges(guild: Guild, changes: { user?: User; preview: RolePreview }[], limit: number) {

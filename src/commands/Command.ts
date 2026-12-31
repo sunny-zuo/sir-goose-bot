@@ -293,6 +293,10 @@ export abstract class Command {
         interaction: Message | ChatInputCommandInteraction | MessageContextMenuCommandInteraction | UserContextMenuCommandInteraction
     ): Promise<boolean> {
         if (!interaction.channel) return false;
+        if (this.ownerOnly && (!this.client.isOwner(getUser(interaction)) || !interaction.guild || !interaction.member)) {
+            await this.sendErrorEmbed(interaction, 'Missing Permissions', 'Only the bot owner can use this command in a server.', true);
+            return false;
+        }
         if (interaction.channel.isDMBased() || interaction.member === null) return true;
         if (
             interaction.channel.guild.members.me &&
@@ -335,50 +339,23 @@ export abstract class Command {
         }
     }
 
-    async checkMemberPermissions(
-        member: GuildMember | null,
+    private async checkMemberPermissions(
+        member: GuildMember,
         channel: GuildBasedChannel,
-        interaction:
-            Message | ChatInputCommandInteraction | MessageContextMenuCommandInteraction | UserContextMenuCommandInteraction | null = null,
-        ownerOverride = true
+        interaction: Message | ChatInputCommandInteraction | MessageContextMenuCommandInteraction | UserContextMenuCommandInteraction
     ): Promise<boolean> {
-        if (member === null) return false;
-        if (!this.ownerOnly && !this.userPermissions.length) return true;
-        if (ownerOverride && this.client.isOwner(member.user)) return true;
-        if (this.ownerOnly && !this.client.isOwner(member.user)) {
-            if (interaction) {
-                await this.sendErrorEmbed(interaction, 'Missing Permissions', `This command can only be used by the bot owner.`);
-            }
-            return false;
-        }
+        if (!this.userPermissions.length || this.client.isOwner(member.user)) return true;
 
         const missingPermissions = channel.permissionsFor(member).missing(this.userPermissions);
 
         if (missingPermissions.length === 0) return true;
 
-        if (interaction) {
-            if (isMessage(interaction)) {
-                await this.sendErrorEmbed(
-                    interaction,
-                    'Missing Permissions',
-                    `You must have the following permissions to use this command:
-                    ${missingPermissions.map((p) => `\`${p}\``).join(', ')}`
-                );
-            } else {
-                await interaction.reply({
-                    embeds: [
-                        new EmbedBuilder()
-                            .setDescription(
-                                `You must have the following permissions to use this command:\n${missingPermissions
-                                    .map((p) => `\`${p}\``)
-                                    .join(', ')}`
-                            )
-                            .setColor('Red'),
-                    ],
-                    flags: MessageFlags.Ephemeral,
-                });
-            }
-        }
+        await this.sendErrorEmbed(
+            interaction,
+            'Missing Permissions',
+            `You must have the following permissions to use this command:\n${missingPermissions.map((p) => `\`${p}\``).join(', ')}`,
+            !isMessage(interaction)
+        );
 
         return false;
     }

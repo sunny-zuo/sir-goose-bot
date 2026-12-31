@@ -64,7 +64,20 @@ A complete verified Microsoft profile or a complete set of override fields estab
 
 Use the newest active override in each scope. A server override takes precedence even if a global override was created later. A year-only override keeps extra imported departments. A department override replaces the complete list of departments. Overrides from both scopes can together supply the two required fields. An import alone cannot grant eligibility.
 
-Use `/verifyoverride` to preview changes before creating or deleting a server override. The private preview compares against the member's current Discord roles. If the list is too long to display, review the attached text file for all additions and removals. You have ten minutes to select members and confirm creation. At confirmation, Sir Goose checks the full plan again. If eligibility or the role changes differ, start over to review the new preview.
+### Managing server overrides
+
+Use an override to correct a member’s department or entrance year for this server. You need **Manage Server** and **Manage Roles** across the server. A channel grant alone is insufficient. When verification and overrides are available, `/config` shows a shortcut hint.
+
+1. Run `/verifyoverride create` or choose **Apps → Create Verification Override** from a member’s menu. Select up to ten members who should receive the same override.
+2. Choose a department, an entrance year or both. Leave a field blank to inherit it. To use a value outside the lists, supply `department` or `entranceyear` with the slash command. For example, `/verifyoverride create user:@Sam entranceyear:2017` preselects Sam and 2017 while keeping Sam’s departments.
+3. Submit the form for a private preview. Check additions and removals for each member, including any attached text file. If someone needs another field or already has an override, **Edit** the selection. No member in the group gets an override until the whole selection passes review.
+4. Choose **Create** within ten minutes of the preview. Sir Goose checks permissions and recomputes the changes before saving. **Edit** reopens the form with your selections. **Cancel** leaves everyone unchanged.
+
+If the expected roles change before you confirm, choose **Review again** to see the new preview with your selections intact. If no rule matches a saved override, check `/verifyrules`.
+
+Use `/verifyoverride list` or `/verifyoverride view` to see the active server override and expected roles. To revoke it, choose **Review deletion** or run `/verifyoverride delete`. Review the changes before choosing **Delete override**. Overrides persist across rejoins until an admin deletes them. The list refreshes when you change pages or delete an override from it.
+
+If the expected roles change between saving and syncing, Sir Goose warns you to check the member’s roles. For a deletion, it still removes roles that both the preview and the current rules say to remove.
 
 You can revoke an override after someone leaves the server. If older data contains multiple active overrides for a member, `/verifyoverride list` shows only the newest one. Deleting it can bring an earlier override back into effect. The deletion preview accounts for this. Global override details stay private to the bot owner.
 
@@ -79,6 +92,15 @@ You can revoke an override after someone leaves the server. If older data contai
 Run `npm test -- --runInBand` and `npm run typecheck`. The domain tests use plain objects. Integration tests use a temporary MongoDB and simulated Discord members. No Discord token or live database is required.
 
 ### Before deployment
+
+#### Server override rollout for the bot owner
+
+1. Check `/adminconfig view` in the admin server. A missing `verify-override-preview` flag or the value `false` allows all verification-enabled servers. For a limited rollout, set `verify-override-guilds` to comma-separated test server IDs and set `verify-override-preview` to `true`. Keep the allowlist for rollback.
+2. Use `/deploy global` to refresh Discord’s command definitions so the `user` option on `/verifyoverride create` is optional. Previously registered commands still work with a member supplied. Server admins have no setup to repeat.
+3. In a test server, try the member menu and slash command on desktop and mobile. Check **Edit**, cancellation, a partial override, a multi-member preview, deletion, and a moderator losing **Manage Roles** before confirmation. Verify the same member’s roles in another server stay unchanged. Check that only the bot owner can use `/globaloverride`.
+4. After those checks, run `/adminconfig set key:verify-override-preview value:false`. Confirm the hint appears in `/config` on a verification-enabled server outside the allowlist. Restore `true` to restrict access again. This keeps existing overrides and assigned roles in place.
+
+#### Role synchronization
 
 - Audit roles shared with manual grants, reaction roles or other bots. Move exceptions outside verification before the next sync. All servers use the same policy.
 - UWaterloo WiE and Co-op Connection retain their existing removal on verification. Sir Goose does not start granting those two roles on join. Before migrating them to regular unverified settings, check who grants each role today and confirm the intended join behavior.

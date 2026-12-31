@@ -1,40 +1,40 @@
-import { MessageFlags, ChatInputCommandInteraction, EmbedBuilder, Guild, UserContextMenuCommandInteraction } from 'discord.js';
+import { MessageFlags, type Guild, type RepliableInteraction } from 'discord.js';
 import { AdminConfigCache, FLAGS } from '#util/adminConfigCache';
+import { VERIFICATION_ADMIN_PERMISSIONS } from '#util/constants';
 import { GuildConfigCache } from '#util/guildConfigCache';
+import { logger } from '#util/logger';
 import { verificationSetupHint } from '#util/roleMessages';
 
-export async function beginOverride(
-    interaction: ChatInputCommandInteraction | UserContextMenuCommandInteraction
-): Promise<Guild | undefined> {
-    if (!interaction.inCachedGuild()) return;
+export async function overridesAvailable(guildId: string): Promise<boolean> {
+    const preview = await AdminConfigCache.getConfig(FLAGS.VERIFY_OVERRIDE_PREVIEW, 'false');
+    if (preview === 'false') return true;
+    const allowed = await AdminConfigCache.getConfig(FLAGS.VERIFY_OVERRIDE_GUILDS, '');
+    return allowed.split(',').some((id) => id.trim() === guildId);
+}
+
+export async function overrideAccessError(interaction: RepliableInteraction): Promise<string | undefined> {
+    // memberPermissions includes channel overrides. This action changes roles across the server.
+    if (!interaction.inCachedGuild() || !interaction.member?.permissions.has(VERIFICATION_ADMIN_PERMISSIONS)) {
+        return 'You need both Manage Server and Manage Roles for the whole server to manage verification overrides.';
+    }
+    try {
+        const config = await GuildConfigCache.fetchConfig(interaction.guild.id);
+        if (!config.enableVerification) return `Verification is not enabled in this server.\n\n${verificationSetupHint}`;
+        if (!(await overridesAvailable(interaction.guild.id))) {
+            return 'Verification overrides are in private preview. Ask in the [support server](https://discord.gg/KHByMmrrw2) for access.';
+        }
+    } catch (error) {
+        logger.error(error, 'Could not check verification override access');
+        return 'I couldn’t check the verification settings. Please try again later.';
+    }
+}
+
+export async function beginOverride(interaction: RepliableInteraction): Promise<Guild | undefined> {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-    const { guild } = interaction;
-    const config = await GuildConfigCache.fetchConfig(guild.id);
-    if (!config.enableVerification) {
-        await interaction.editReply({
-            embeds: [
-                new EmbedBuilder()
-                    .setColor('Red')
-                    .setDescription(`Verification is not enabled in this server.\n\n${verificationSetupHint}`),
-            ],
-        });
+    const error = await overrideAccessError(interaction);
+    if (error) {
+        await interaction.editReply(error);
         return;
     }
-
-    if ((await AdminConfigCache.getConfig(FLAGS.VERIFY_OVERRIDE_PREVIEW, 'false')) === 'true') {
-        const allowed = await AdminConfigCache.getConfig(FLAGS.VERIFY_OVERRIDE_GUILDS, '');
-        if (!allowed.split(',').some((id) => id.trim() === guild.id)) {
-            await interaction.editReply({
-                embeds: [
-                    new EmbedBuilder()
-                        .setColor('Yellow')
-                        .setDescription(
-                            'This feature is in private preview. Want early access? Ask in the [support server](https://discord.gg/KHByMmrrw2).'
-                        ),
-                ],
-            });
-            return;
-        }
-    }
-    return guild;
+    return interaction.guild ?? undefined;
 }

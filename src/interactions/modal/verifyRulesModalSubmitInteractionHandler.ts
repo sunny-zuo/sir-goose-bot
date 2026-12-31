@@ -6,6 +6,7 @@ import GuildConfigModel from '#models/guildConfig.model';
 import { offerBulkSync } from '#commands/chat/verification/verifyall';
 import { parseRuleSet } from '#util/verificationRules';
 import { AdminConfigCache } from '#util/adminConfigCache';
+import { logger } from '#util/logger';
 import { releasedRoles } from '#services/guildRoleRules';
 import { roleMentions } from '#util/roleMessages';
 
@@ -23,12 +24,20 @@ export class VerifyRulesModalSubmitInteractionHandler implements ModalSubmitInte
         await interaction.deferReply();
 
         const { guild } = interaction;
-        const [roles, flag, existing] = await Promise.all([
+        const inputs = await Promise.all([
             guild.roles.fetch(),
             AdminConfigCache.getConfig(AdminConfigCache.FLAGS.ENABLE_UNVERIFIED_RULES, 'false'),
             GuildConfigModel.findOne({ guildId: guild.id }),
-        ]);
+        ]).catch((error) => {
+            logger.error(error, 'Could not load verification rule import settings');
+            return null;
+        });
+        if (!inputs) {
+            await interaction.editReply('I couldn’t load the verification settings. No rules changed. Please try again later.');
+            return;
+        }
 
+        const [roles, flag, existing] = inputs;
         const result = parseRuleSet(
             interaction.fields.getTextInputValue('ruleStringInput'),
             roles,
