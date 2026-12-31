@@ -1,6 +1,30 @@
 import { canExport, parseRules } from "./rules.js";
 import { get } from "./ui.js";
 const modalLimit = 4000;
+const draftKey = 'sir-goose.rules.v2';
+export function restoreDraft() {
+    try {
+        const saved = sessionStorage.getItem(draftKey);
+        if (saved)
+            return parseRules(saved);
+    }
+    catch {
+        // Storage can be blocked or contain an outdated draft.
+    }
+    return { v: 2, rules: [], unverified: { roles: [] } };
+}
+export function storeDraft(draft) {
+    try {
+        // Don't restore an older ruleset if the replacement exceeds the storage quota.
+        sessionStorage.removeItem(draftKey);
+        if (canExport(draft))
+            sessionStorage.setItem(draftKey, JSON.stringify(draft));
+        return true;
+    }
+    catch {
+        return false;
+    }
+}
 export function openImport(draft, save) {
     const dialog = get('import-dialog');
     const form = get('import-form');

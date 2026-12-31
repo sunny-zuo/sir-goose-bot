@@ -24,12 +24,14 @@
   <main class="wrap">
     <div class="page-title">
       <h1>Verification rules</h1>
+      <button id="undo" class="link" aria-keyshortcuts="Control+z Meta+z" title="Undo last change (Ctrl+Z or ⌘Z)" hidden>Undo</button>
       <div class="actions">
         <button class="button" id="import"><svg aria-hidden="true"><use href="assets/icons.svg#import"></use></svg>Import</button>
         <button class="button" id="export" disabled><svg aria-hidden="true"><use href="assets/icons.svg#export"></use></svg>Export</button>
         <button class="button primary" id="add"><svg aria-hidden="true"><use href="assets/icons.svg#plus"></use></svg>Add rule</button>
       </div>
     </div>
+    <p id="storage-warning" role="status" hidden>This browser can’t save the draft. Export it before refreshing.</p>
     <noscript>Enable JavaScript to edit rules or read the <a href="llms.txt">version 2 format and examples</a>.</noscript>
     <section class="panel" aria-label="Role rules">
       <div class="list-heading">
@@ -141,6 +143,7 @@
       <div id="edit-roles" class="roles"></div>
       <p id="editor-error" role="alert"></p>
       <div class="actions">
+        <button type="button" class="link" id="duplicate" hidden>Duplicate</button>
         <button class="button" type="button" data-close>Cancel</button>
         <button id="save" class="button primary">Save</button>
       </div>
@@ -217,7 +220,8 @@
     <p>Editing an existing server? Import the full rules from <code>/verifyrules</code> first.</p>
     <h3>Verified members</h3>
     <p>Put specific rules first. The department and start year must both match. Include every role to assign in that rule.</p>
-    <p>Drag a rule to reorder it. You can also select its grip to enter a position or use the up and down arrow keys. A rule covered by earlier rules never applies.</p>
+    <p>To copy a rule, open it and select <strong>Duplicate</strong>. Drag a rule to reorder it or select the six dots to choose a position.</p>
+    <p>A <strong>Skipped</strong> rule never applies. Select an underlined rule number to see which rule takes priority.</p>
     <h3>Unverified roles</h3>
     <p>Members get these roles on join and lose them when they verify. They also apply after the last qualifying override is removed. Bulk updates skip unverified members.</p>
     <h3>Apply changes</h3>

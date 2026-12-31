@@ -14,11 +14,26 @@ const error = get('editor-error');
 export function openEditor(draft, target, save) {
     const unverified = target === 'unverified';
     const existing = typeof target === 'number' ? draft.rules[target] : undefined;
+    let adding = target === 'new';
     let roles = [...(unverified ? draft.unverified.roles : (existing?.roles ?? []))];
     form.reset();
     error.textContent = '';
     get('editor-title').textContent = typeof target === 'number' ? `Edit rule ${target + 1}` : unverified ? 'Unverified roles' : 'Add rule';
-    get('save').textContent = target === 'new' ? 'Add rule' : 'Save';
+    get('save').textContent = adding ? 'Add rule' : 'Save';
+    const duplicate = get('duplicate');
+    duplicate.hidden = !existing;
+    duplicate.onclick = () => {
+        if (typeof target !== 'number')
+            return;
+        adding = true;
+        duplicate.hidden = true;
+        get('editor-title').textContent = `Copy of rule ${target + 1}`;
+        get('save').textContent = 'Add copy';
+        if (!year.disabled)
+            year.select();
+        else
+            (department.hidden ? text : department).focus();
+    };
     get('conditions').hidden = unverified;
     get('role-label').classList.toggle('sr-only', unverified);
     const byText = existing?.match === 'begins' || existing?.match === 'contains';
@@ -106,7 +121,8 @@ export function openEditor(draft, target, save) {
                     yearMatch: yearMatch.value,
                     year: year.value,
                 });
-                if (target === 'new')
+                // Place a copy just above its source so a general rule can be copied into a specific one.
+                if (adding)
                     next.rules.splice(position, 0, rule);
                 else
                     next.rules[position] = rule;

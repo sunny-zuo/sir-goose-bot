@@ -44,9 +44,13 @@ A member who moves from SE to CS keeps Verified, loses SE and SE 2028, and keeps
 
 1. Open `/verifyrules` or **View Rules** in `/config`. Import the complete JSON into the [rule builder](https://sebot.sunnyzuo.com/). Use unique Discord role names. Sir Goose tracks the roles by ID after import.
 2. Find a department by program, abbreviation or code. **Starts with** lets you choose or type a prefix. For example, `ENG/` covers Engineering except Software Engineering, which uses `VPA/Software Engineering`. **Contains** looks for text anywhere in the department code. Check a department and start year with **Test rules**.
-3. Put specific rules first. Drag a row, select its grip to enter a position, or focus the grip and use the up and down arrow keys. On a touchscreen, hold the row before dragging or drag the grip directly. **Skipped** means earlier rules already cover every department and start year that rule could match. The builder keeps those rules in the export.
+3. Put specific rules first. To make a variation, edit a rule and select **Duplicate**. **Add copy** inserts it above the original. Drag rows to reorder them, or use the six dots to enter a position or move with the arrow keys. On a touchscreen, hold a row before dragging or drag the dots directly. **Skipped** means earlier rules cover every possible match. Select a rule number in that warning to see the earlier rule.
 4. Set **Unverified roles** for people who join before verifying. You can use them without any verified rules. When someone verifies, Sir Goose removes these roles unless their first matching rule also grants them. Unrelated roles stay untouched.
 5. Export and paste the JSON in `/verifyrules` → **Update Rules**. This replaces all rules, including unverified roles. Both a missing `unverified` section and `"unverified":{"roles":[]}` clear that list. Include at least one verified rule or unverified role. The bot preserves nickname settings.
+
+The builder restores the last saved draft on refresh when the browser allows session storage. **Undo** (Ctrl/Cmd+Z) reverses up to 20 changes, including imports. Refreshing clears undo history and unsaved form input.
+
+The builder can open and download JSON files. Discord's **Update Rules** field takes pasted text up to 4,000 characters.
 
 ### Syncing roles after a change
 

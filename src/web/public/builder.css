@@ -60,6 +60,8 @@ nav span { padding: 2px 0 2px 20px; border-left: 1px solid #465264; color: #e5e7
 #help:focus-visible { outline-color: white; }
 main { padding-bottom: 60px; }
 .page-title { justify-content: space-between; margin: 36px 0 24px; }
+#undo { margin-left: auto; padding-inline: 4px; }
+#storage-warning { margin-bottom: 16px; color: #92400e; }
 .actions { gap: 10px; }
 .panel {
   border: 1px solid var(--line); border-radius: 10px; background: white;
@@ -118,8 +120,17 @@ tbody tr { scroll-margin: 16px; }
 .department span { font-weight: 540; }
 .warning { color: #92400e; }
 .department .warning {
-  width: fit-content; margin-top: 5px; padding: 2px 7px; border-radius: 5px;
+  position: relative; width: fit-content; margin-top: 5px; padding: 0 7px; border-radius: 5px;
   background: #fef3d5; color: #884205; font-size: 12px; font-weight: 550;
+}
+.warning button {
+  display: inline; min-height: 25px; white-space: nowrap; color: inherit; text-decoration: underline; text-underline-offset: 2px;
+}
+.warning button:only-child::after { content: ""; position: absolute; inset: 0; }
+.warning button:hover { color: #522303; }
+tbody tr:focus-visible { outline-offset: -2px; }
+@media (prefers-reduced-motion: reduce) {
+  tbody tr.recent:focus { background: #dfe4ff; }
 }
 .row-actions { gap: 1px; }
 .row-actions button, .dialog-title button { width: 34px; color: var(--muted); }
@@ -209,7 +220,7 @@ dialog:has(#picker:popover-open) :is(.pick, #prefixes):not([hidden]) { border-co
 #position-range { font-weight: 400; color: var(--muted); }
 #result { margin-top: 18px; padding: 15px; background: #f2f4ff; border-radius: 7px; }
 #export-status { margin: 12px 0; color: var(--ink); }
-#download { margin-right: auto; }
+#download, #duplicate { margin-right: auto; }
 .file-row, .assist { justify-content: space-between; }
 .hint, [role="alert"], #copy-status, #prompt-status { margin-top: 9px; }
 .hint { font-size: 13px; }
@@ -279,6 +290,7 @@ dialog:has(#picker:popover-open) :is(.pick, #prefixes):not([hidden]) { border-co
   .assist .button { padding-inline: 9px; }
 }
 @media (max-width: 365px) {
+  #edit-form .actions { gap: 7px; }
   .page-title .button svg, #download svg, #edit-unverified svg { display: none; }
   .button { padding-inline: 10px; }
   .unverified p { font-size: 12px; }
