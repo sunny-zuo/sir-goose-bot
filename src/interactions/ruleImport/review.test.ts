@@ -70,7 +70,7 @@ function review(text = serializeVerificationRules(reordered)) {
         deferUpdate: jest.fn(),
         editReply: jest.fn(),
     };
-    const message = { awaitMessageComponent: jest.fn().mockResolvedValue(action) };
+    const message = { attachments: new Collection([['900', { id: '900' }]]), awaitMessageComponent: jest.fn().mockResolvedValue(action) };
     const interaction = {
         ...common,
         reply: jest.fn(),
@@ -126,7 +126,7 @@ it('privately explains the actual effect of a reorder and lets the requester tes
     const text = first.embeds[0].toJSON().description;
     expect(text).toContain('matches every verified member');
     expect(text).toContain('was #2');
-    expect(text).toContain('Your preview');
+    expect(text).toContain('Simulated roles for <@1>');
     expect(text).toContain('Would remove');
     expect(text).toContain('<@&20>');
     expect(text).not.toMatch(/private-id|Chemical|No longer managed/);
@@ -136,7 +136,7 @@ it('privately explains the actual effect of a reorder and lets the requester tes
     expect(filter({ user: { id: 'other' } })).toBe(false);
     expect(filter(interaction)).toBe(true);
     const other = selection.editReply.mock.calls[0][0].embeds[0].toJSON().description;
-    expect(other).toContain('<@2>');
+    expect(other).toContain('Simulated roles for <@2>');
     expect(other).toContain('Would add');
     expect(other).toContain('<@&30>');
     expect(other).not.toContain('Would remove');
@@ -161,7 +161,7 @@ it.each([false, true])(
             .mockResolvedValueOnce(cancel);
         await submit();
         const preview = interaction.editReply.mock.calls[0][0];
-        expect(preview.embeds[0].toJSON().description).toContain('Your preview');
+        expect(preview.embeds[0].toJSON().description).toContain('Simulated roles for <@1>');
         expect(preview.components).toHaveLength(enabled ? 2 : 1);
         expect(preview.components.at(-1).toJSON().components[0].custom_id).toBe('saveRules');
         expect(interaction.guild.members.fetch).toHaveBeenCalledTimes(1);
@@ -181,6 +181,104 @@ it('does not create any settings for a timed-out first preview', async () => {
         expect.objectContaining({ content: expect.stringContaining('expired'), components: [] })
     );
     expect(await GuildConfigModel.countDocuments()).toBe(0);
+});
+
+it('keeps the selected member and page across navigation without another lookup or upload', async () => {
+    await GuildConfigModel.updateOne({ guildId }, { $set: { enableVerification: true } });
+    const rules = Array.from({ length: 18 }, (_, i) => ({ ...specific, year: 1980 + i }));
+    const { submit, action, message, interaction, selection, cancel, add, remove } = review(
+        serializeVerificationRules({ ...original, rules })
+    );
+    const turn = (customId: string) => ({ ...action, customId, update: jest.fn() });
+    const next = turn('rulePageNext');
+    const last = turn('rulePageLast');
+    const previous = turn('rulePagePrevious');
+    const first = turn('rulePageFirst');
+    for (const choice of [next, selection, last, previous, first, cancel]) message.awaitMessageComponent.mockResolvedValueOnce(choice);
+    await submit();
+
+    const initial = interaction.editReply.mock.calls[0][0];
+    expect(initial.files[0].attachment.toString()).toContain('#18');
+    expect(initial.components[0].toJSON().components).toMatchObject([
+        { label: 'First', disabled: true },
+        { label: 'Previous', disabled: true },
+        { label: 'Next', disabled: false },
+        { label: 'Last', disabled: false },
+    ]);
+    const edits = [next.update, selection.editReply, last.update, previous.update, first.update].map((edit) => edit.mock.calls[0][0]);
+    const descriptions = edits.map((edit) => edit.embeds[0].toJSON().description);
+    expect(descriptions).toEqual([
+        expect.stringMatching(/Page 2 of 4.*Simulated roles for <@1>/s),
+        expect.stringMatching(/Page 2 of 4.*Simulated roles for <@2>/s),
+        expect.stringMatching(/Page 4 of 4.*#18.*Simulated roles for <@2>/s),
+        expect.stringMatching(/Page 3 of 4.*Simulated roles for <@2>/s),
+        expect.stringMatching(/Page 1 of 4.*Simulated roles for <@2>/s),
+    ]);
+    expect(edits[2].components[0].toJSON().components.slice(-2)).toMatchObject([{ disabled: true }, { disabled: true }]);
+    for (const edit of edits) {
+        expect(edit.allowedMentions).toEqual({ parse: [] });
+        expect(edit.files).toBeUndefined();
+        expect(edit.attachments).toEqual([{ id: '900' }]);
+    }
+    expect(interaction.guild.members.fetch).toHaveBeenCalledTimes(2);
+    expect(add).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(action.update).toHaveBeenCalledWith(expect.objectContaining({ content: expect.stringContaining('Cancelled') }));
+});
+
+it('pages saved rules privately and keeps the download and persistent controls when paging expires', async () => {
+    const rules = [...Array.from({ length: 42 }, (_, i) => ({ ...specific, year: 1980 + i })), everyone];
+    await GuildConfigModel.updateOne(
+        { guildId },
+        { $set: { verificationRules: { ...original, rules }, previousVerificationRules: original } }
+    );
+    const { interaction, action, message } = review();
+    const last = { ...action, customId: 'rulePageLast' };
+    message.awaitMessageComponent
+        .mockResolvedValueOnce(last)
+        .mockRejectedValueOnce({ code: DiscordjsErrorCodes.InteractionCollectorError });
+    await showVerificationRules(interaction as unknown as ChatInputCommandInteraction);
+
+    const { filter } = message.awaitMessageComponent.mock.calls[0][0];
+    expect(filter(last)).toBe(true);
+    expect(filter({ ...last, user: { id: 'other' } })).toBe(false);
+    expect(filter({ ...last, customId: 'verifyRules' })).toBe(false);
+    expect(filter({ ...last, customId: 'verifyRules|restore' })).toBe(false);
+    const initial = interaction.editReply.mock.calls[0][0];
+    expect(initial.components[0].toJSON().content).toContain('Page 1 of 9');
+    expect(initial.files[0].name).toBe('verification-rules.json');
+    const turned = action.update.mock.calls[0][0];
+    expect(turned.components[0].toJSON().content).toMatch(/Page 9 of 9.*#43.*Any verified member.*Unverified roles/s);
+    expect(turned.allowedMentions).toEqual({ parse: [] });
+    expect(turned.components).toHaveLength(4);
+    const expired = interaction.editReply.mock.calls[1][0];
+    expect(expired.components).toHaveLength(3);
+    for (const edit of [turned, expired]) {
+        expect(edit.files).toBeUndefined();
+        expect(edit.attachments).toEqual([{ id: '900' }]);
+        expect(edit.components.at(-2).toJSON().file.url).toBe('attachment://verification-rules.json');
+        expect(edit.components.at(-1).toJSON().components).toMatchObject([
+            {},
+            { custom_id: 'verifyRules' },
+            { custom_id: 'verifyRules|restore' },
+        ]);
+    }
+    expect(interaction.guild.roles.fetch).toHaveBeenCalledTimes(1);
+});
+
+it('still offers the full comparison and export when a single rule is too big to display', async () => {
+    const department = 'ENG/'.repeat(400);
+    const { submit, interaction } = review(serializeVerificationRules({ ...original, rules: [{ ...specific, department }] }));
+    await submit();
+    const first = interaction.editReply.mock.calls[0][0];
+    expect(first.embeds[0].toJSON().description).toContain('**#1**  See the attached file.');
+    expect(first.files[0].attachment.toString()).toContain(department);
+    expect(first.components).toHaveLength(1);
+
+    const panel = verificationRulesMessage(await GuildConfigCache.fetchConfig(guildId, true));
+    expect(panel.pages).toHaveLength(1);
+    expect(panel.pages[0].toJSON().content).toContain('**#1**  See the attached file.');
+    expect(panel.files?.[0].attachment.toString()).toContain(department);
 });
 
 it('saves a large upload only after review, keeps the old version and never downloads twice', async () => {
@@ -219,7 +317,7 @@ it('saves a large upload only after review, keeps the old version and never down
     expect(serializeVerificationRules(saved.previousVerificationRules)).toBe(serializeVerificationRules(original));
     const panel = verificationRulesMessage(saved);
     expect(panel.files?.[0].attachment.toString()).toBe(json);
-    expect(panel.components.at(-1)?.toJSON()).toMatchObject({
+    expect(panel.footer.at(-1)?.toJSON()).toMatchObject({
         components: expect.arrayContaining([expect.objectContaining({ custom_id: 'verifyRules|restore' })]),
     });
 });

@@ -123,8 +123,8 @@ describe('verification configuration and bulk confirmations', () => {
         const config = new GuildConfigModel({ guildId, enableVerification: true });
         const message = verificationRulesMessage(config);
         expect(message.flags).toBe(MessageFlags.IsComponentsV2);
-        expect(message.components[0].toJSON()).toMatchObject({ content: expect.stringContaining('Set up') });
-        expect(message.components[1].toJSON()).toMatchObject({
+        expect(message.pages[0].toJSON()).toMatchObject({ content: expect.stringContaining('Set up') });
+        expect(message.footer[0].toJSON()).toMatchObject({
             components: [{ url: 'https://sebot.sunnyzuo.com/' }, { custom_id: 'verifyRules' }],
         });
         expect(message.files).toBeUndefined();
@@ -159,7 +159,7 @@ describe('verification configuration and bulk confirmations', () => {
         const saved = await GuildConfigCache.fetchConfig(guildId, true);
         expect(saved.verificationRules?.rules).toHaveLength(0);
         expect(saved.verificationRules?.unverified?.roles.map(({ id }) => id)).toEqual(['old']);
-        expect(verificationRulesMessage(saved).components[1].toJSON()).toMatchObject({
+        expect(verificationRulesMessage(saved).footer[0].toJSON()).toMatchObject({
             items: [{ components: [{ content: expect.stringContaining('"unverified":{"roles":["Old"]}') }] }],
         });
         const prompt = save.editReply.mock.calls[0][0].embeds[0].toJSON();

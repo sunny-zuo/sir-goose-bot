@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { VerificationDepartmentList, type VerificationImportV2, type VerificationRules } from '#types/Verification';
 import { verificationRulesMessage } from '#src/interactions/ruleImport/panel';
-import { Collection, Role } from 'discord.js';
+import { codeBlock, Collection, Role } from 'discord.js';
 import { parseRuleSet, serializeVerificationRules } from '../verificationRules';
 
 const student = { id: 'student', name: 'Student' };
@@ -100,13 +100,25 @@ it('collapses copyable exports and attaches the full file when it would overflow
     expect(json.length).toBeLessThanOrEqual(4000);
     const config = { guildId: 'guild', prefix: '$', enableModlog: false, enablePins: false, enableVerification: false, verificationRules };
     const message = verificationRulesMessage(config);
-    expect(message.components[1].toJSON()).toMatchObject({ file: { url: 'attachment://verification-rules.json' } });
+    expect(message.footer[0].toJSON()).toMatchObject({ file: { url: 'attachment://verification-rules.json' } });
     expect(message.files?.[0].attachment.toString()).toBe(json);
     const short = verificationRulesMessage({ ...config, verificationRules: stored });
-    expect(short.components[1].toJSON()).toMatchObject({
+    expect(short.footer[0].toJSON()).toMatchObject({
         items: [{ components: [{ content: expect.stringContaining(serializeVerificationRules(stored)) }] }],
     });
     expect(short.files).toBeUndefined();
+});
+
+it('uses an attachment when the JSON fits on the first page but overflows a later page', () => {
+    const rule = { ...stored.rules[0], yearMatch: 'all' };
+    const long = { ...rule, department: 'x'.repeat(1100), matchType: 'contains' };
+    const verificationRules = { baseYear: -1, rules: [...Array(23).fill(rule), long] };
+    const json = serializeVerificationRules(verificationRules);
+    const config = { guildId: 'guild', prefix: '$', enableModlog: false, enablePins: false, enableVerification: true, verificationRules };
+    const { pages, files } = verificationRulesMessage(config);
+    expect(pages[0].toJSON().content.length + codeBlock(json).length).toBeLessThan(4000);
+    expect(pages.at(-1)!.toJSON().content.length + codeBlock(json).length).toBeGreaterThan(4000);
+    expect(files?.[0].attachment.toString()).toBe(json);
 });
 
 it('does not convert a missing legacy year into an explicit -1 on export', () => {

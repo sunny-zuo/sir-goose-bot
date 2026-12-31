@@ -3,7 +3,6 @@ import {
     ButtonBuilder,
     ButtonInteraction,
     ButtonStyle,
-    DiscordjsErrorCodes,
     EmbedBuilder,
     MessageFlags,
     ModalSubmitInteraction,
@@ -15,6 +14,7 @@ import { catchUnknownMessage } from '#util/message';
 import { roleMentions } from '#util/roleMessages';
 import { canManageVerification } from '#util/verificationAccess';
 import { readRuleInput } from './input';
+import { targetPage, waitForRuleAction } from './pages';
 import { rulePreview } from './preview';
 
 const denied = 'You need Manage Server and Manage Roles for the whole server. No rules changed.';
@@ -83,24 +83,15 @@ async function confirmDraft(interaction: ModalSubmitInteraction<'cached'> | Butt
         await interaction.editReply(`These rules are already saved. ${next}`);
         return;
     }
-    const message = await interaction.editReply({
-        embeds: [await preview.embed(guild, user.id)],
-        components: preview.components,
-        files: preview.files,
-        allowedMentions: { parse: [] },
-    });
+    let page = 0;
+    let example = await preview.example(guild, user.id);
+    const message = await interaction.editReply({ ...preview.render(page, example), files: preview.files });
+    const attachments = preview.files.length ? message.attachments.map(({ id }) => ({ id })) : undefined;
+    const render = () => ({ ...preview.render(page, example), attachments });
 
     const expires = Date.now() + 10 * 60 * 1000;
-    while (Date.now() < expires) {
-        const choice = await message
-            .awaitMessageComponent({
-                time: expires - Date.now(),
-                filter: (i) => i.user.id === user.id,
-            })
-            .catch((error) => {
-                if (error.code !== DiscordjsErrorCodes.InteractionCollectorError) throw error;
-                return null;
-            });
+    while (true) {
+        const choice = await waitForRuleAction(message, user.id, expires);
         if (!choice) break;
         if (!canManageVerification(choice) || choice.guild.id !== guild.id) {
             await choice.update({ ...clear, content: denied });
@@ -110,12 +101,19 @@ async function confirmDraft(interaction: ModalSubmitInteraction<'cached'> | Butt
             await choice.deferUpdate();
             return choice;
         }
+        const next = targetPage(choice.customId, page, preview.pageCount);
+        if (next !== undefined) {
+            page = next;
+            await choice.update(render());
+            continue;
+        }
         if (!choice.isUserSelectMenu() || choice.customId !== 'ruleExample') {
             await choice.update({ ...clear, content: 'Cancelled. No rules changed.' });
             return;
         }
         await choice.deferUpdate();
-        await choice.editReply({ embeds: [await preview.embed(guild, user.id, choice.values[0])], allowedMentions: { parse: [] } });
+        example = await preview.example(guild, user.id, choice.values[0]);
+        await choice.editReply(render());
     }
     await interaction.editReply({ ...clear, content: 'This preview expired. No rules changed. Open `/verifyrules` to try again.' });
 }

@@ -3,7 +3,8 @@ import type { RolePlan } from '#src/verification/roles';
 import type { RuleDraft } from '#services/ruleImport';
 import { previewRuleChange } from '#services/roleAssignmentService';
 import { describeProblem, roleMentions } from '#util/roleMessages';
-import { ruleChanges, summarizeRules } from './changes';
+import { ruleChanges } from './changes';
+import { pageButtons, rulePages } from './pages';
 
 function outcome({ selection, desired }: RolePlan) {
     switch (selection.kind) {
@@ -37,11 +38,10 @@ async function memberExample(guild: Guild, draft: RuleDraft, requesterId: string
     return lines.join('\n');
 }
 
-function changesFile(changes: string[], available: RuleDraft['available']) {
-    const text = changes
-        .join('\n')
-        .replace(/^\*\*([^*]+)\*\*/gm, '$1')
-        .replace(/<@&(\d+)>/g, (_, id) => `@${available.get(id)?.name ?? 'Deleted role'} (${id})`);
+function changesFile({ changes, unverified }: ReturnType<typeof ruleChanges>, available: RuleDraft['available']) {
+    const rows = changes.map(({ label, detail }) => `${label}  ${detail}`);
+    if (unverified) rows.push(`Unverified roles  ${unverified}`);
+    const text = rows.join('\n\n').replace(/<@&(\d+)>/g, (_, id) => `@${available.get(id)?.name ?? 'Deleted role'} (${id})`);
     return { name: 'rule-changes.txt', attachment: Buffer.from(text) };
 }
 
@@ -49,24 +49,23 @@ export function rulePreview(draft: RuleDraft) {
     const restoring = 'restore' in draft.source;
     const { current, rules, released } = draft;
     const changes = ruleChanges(current.verificationRules, rules);
-    if (!changes.length) return null;
+    const { pages, overflow } = rulePages(changes, 'rule changes');
+    if (!pages.length) return null;
 
-    const lines: string[] = [];
+    let intro = '';
     const fallback = rules.rules.findIndex((row) => row.matchType === 'anything' && row.yearMatch === 'all');
     if (fallback !== -1 && fallback < rules.rules.length - 1) {
-        lines.push(`**Rule #${fallback + 1} matches every verified member.** Later rules will never apply.`);
+        intro = `**Rule #${fallback + 1} matches every verified member.** Later rules will never apply.`;
     } else if (!rules.rules.length) {
-        lines.push('Only unverified roles are configured.');
+        intro = 'Only unverified roles are configured.';
     } else if (rules.rules.length > 1) {
-        lines.push('Only the first matching rule applies.');
+        intro = 'Only the first matching rule applies.';
     }
 
-    const { visible, hidden } = summarizeRules(changes);
-    if (hidden) visible.push('See all changes in the attached file.');
-    lines.push(visible.join('\n'));
+    let release = '';
     if (released.length) {
         const roles = roleMentions(released.map((role) => role.id));
-        lines.push(`**No longer managed**  ${roles}\nMembers keep these roles by default.`);
+        release = `**No longer managed**  ${roles}\nMembers keep these roles by default.`;
     }
     const title = restoring ? 'Review previous rules' : 'Review rule changes';
     const footer = current.enableVerification
@@ -81,17 +80,23 @@ export function rulePreview(draft: RuleDraft) {
             .setLabel(restoring ? 'Restore rules' : 'Save rules'),
         new ButtonBuilder().setCustomId('cancelRules').setStyle(ButtonStyle.Secondary).setLabel('Cancel')
     );
+    const controls = current.enableVerification
+        ? [new ActionRowBuilder<UserSelectMenuBuilder>().addComponents(picker), actions]
+        : [actions];
     return {
-        files: hidden ? [changesFile(changes, draft.available)] : [],
-        components: current.enableVerification ? [new ActionRowBuilder<UserSelectMenuBuilder>().addComponents(picker), actions] : [actions],
-        async embed(guild: Guild, requesterId: string, targetId = requesterId) {
-            const name = targetId === requesterId ? 'Your preview' : `Preview for ${userMention(targetId)}`;
+        files: pages.length > 1 || overflow ? [changesFile(changes, draft.available)] : [],
+        pageCount: pages.length,
+        async example(guild: Guild, requesterId: string, targetId = requesterId) {
             const details = await memberExample(guild, draft, requesterId, targetId);
-            return new EmbedBuilder()
+            return `**Simulated roles for ${userMention(targetId)}**\n${details}`;
+        },
+        render(page: number, example: string) {
+            const embed = new EmbedBuilder()
                 .setTitle(title)
                 .setColor('Blue')
-                .setDescription([...lines, `**${name}**\n${details}`].join('\n\n'))
+                .setDescription([intro, pages[page], release, example].filter(Boolean).join('\n\n'))
                 .setFooter({ text: footer });
+            return { embeds: [embed], components: [...pageButtons(page, pages.length), ...controls], allowedMentions: { parse: [] } };
         },
     };
 }
