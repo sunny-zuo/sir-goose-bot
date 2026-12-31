@@ -34,7 +34,9 @@ export async function startWebApp(client: Client, options: ListenOptions) {
         next();
     });
 
-    app.use(express.static(path.join(process.cwd(), 'src', 'web', 'public')));
+    const web = path.join(process.cwd(), 'src', 'web');
+    app.use('/verification-assets', express.static(path.join(web, 'verification-assets')));
+    app.use(express.static(path.join(web, 'public')));
 
     app.use((_req, res, next) => {
         res.set('Cache-Control', 'no-store');

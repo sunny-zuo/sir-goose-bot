@@ -61,11 +61,16 @@ export async function claimSignIn(state: string) {
         { $pull: { verifyAttempts: { stateHash } } },
         { returnDocument: 'before' }
     )
-        .select('discordId verifyLinkHash verifyAttempts')
+        .select('discordId verifyLinkHash verifyAttempts verifyRequestedServerId')
         .lean();
     const attempt = user?.verifyAttempts?.find((item) => item.stateHash === stateHash);
     if (!user?.verifyLinkHash || !attempt) return null;
-    return { discordId: user.discordId, linkHash: user.verifyLinkHash, verifier: attempt.verifier };
+    return {
+        discordId: user.discordId,
+        linkHash: user.verifyLinkHash,
+        verifier: attempt.verifier,
+        requestedGuildId: user.verifyRequestedServerId === '-1' ? undefined : user.verifyRequestedServerId,
+    };
 }
 
 export async function saveVerifiedProfile(linkHash: string, profile: User): Promise<boolean> {

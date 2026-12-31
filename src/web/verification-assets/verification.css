@@ -1,0 +1,151 @@
+:root {
+    font: 100%/1.5 system-ui, sans-serif;
+    color: #111827;
+    background: #f6f7f9;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+header { color: #fff; background: #1f2937; }
+.bar {
+    height: 64px;
+    max-width: 1120px;
+    margin: auto;
+    padding: 0 24px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 1.25rem;
+    font-weight: 650;
+    letter-spacing: -.025em;
+}
+.bar a {
+    margin-left: auto;
+    color: #f3f4f6;
+    font-size: .9rem;
+    font-weight: 500;
+    text-decoration: none;
+    letter-spacing: normal;
+}
+.bar a:hover { text-decoration: underline; }
+main { padding: clamp(36px, 12vh, 132px) 18px 48px; }
+article {
+    max-width: 494px;
+    margin: auto;
+    background: white;
+    border: 1px solid #e0e3e9;
+    border-radius: 14px;
+    padding: clamp(24px, 6vw, 36px);
+    box-shadow: 0 3px 8px #11182708;
+}
+.label { display: none; }
+[data-status] .label {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    color: #13704d;
+    font-size: .9rem;
+    font-weight: 600;
+    margin-bottom: 10px;
+}
+[data-status="ready"] .label {
+    float: left;
+    margin: .25rem .65rem 0 0;
+}
+[data-status="ready"] .label svg { width: 1.7rem; height: 1.7rem; }
+[data-status="ready"] .label span { display: none; }
+h1 {
+    font-size: clamp(1.5rem, 5vw, 1.875rem);
+    letter-spacing: -.032em;
+    line-height: 1.2;
+    text-wrap: balance;
+    margin: 0 0 12px;
+}
+p { color: #4b5563; margin: 0; overflow-wrap: anywhere; }
+bdi:not(:empty) {
+    display: block;
+    font-weight: 600;
+    color: #1f2937;
+    margin-bottom: 5px;
+}
+ul {
+    display: flex;
+    flex-wrap: wrap;
+    list-style: none;
+    padding: 0;
+    margin: 10px 0 0;
+    gap: 6px;
+}
+ul:empty { display: none; }
+li {
+    background: #f1f3f7;
+    color: #374151;
+    font-size: .875rem;
+    font-weight: 500;
+    border-radius: 6px;
+    padding: 4px 10px;
+    overflow-wrap: anywhere;
+    unicode-bidi: plaintext;
+}
+details { margin-top: 22px; border-top: 1px solid #e5e7eb; }
+summary {
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+    padding: 16px 2px 0;
+    font-weight: 600;
+    font-size: .94rem;
+    gap: 10px;
+    color: #374151;
+}
+summary::-webkit-details-marker { display: none; }
+summary::after {
+    content: '';
+    width: 7px;
+    height: 7px;
+    border: solid #687282;
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg) translate(-1px, -1px);
+}
+details[open] summary::after { transform: rotate(225deg); }
+summary small { color: #975207; margin-left: auto; font-size: .82rem; }
+#servers section { padding: 17px 0 0; overflow-wrap: anywhere; }
+#servers h2 { margin: 0; font-size: .96rem; font-weight: 600; unicode-bidi: plaintext; }
+#servers p { font-size: .9rem; margin: 3px 0 0; }
+#servers strong { color: #975207; display: block; font-size: .875rem; margin-top: 4px; }
+#servers ul { margin-top: 6px; }
+#progress:not(:empty) { margin: 16px 0 0; font-size: .9rem; }
+.action {
+    margin-top: 26px;
+    border-radius: 8px;
+    min-height: 46px;
+    padding: 10px;
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    justify-content: center;
+    background: #4f46e5;
+    color: white;
+    text-decoration: none;
+    font-size: .96rem;
+    font-weight: 600;
+}
+.action:hover { background: #4338ca; }
+.action:active { background: #3730a3; }
+summary:focus-visible, a:focus-visible { outline: 3px solid #818cf8; outline-offset: 4px; }
+@media (max-width: 500px) {
+    .bar { padding-inline: 14px 18px; height: 56px; font-size: 1.125rem; gap: 4px; }
+    .bar img { width: 42px; height: 42px; }
+    main { padding: 32px 14px; }
+    article { padding: 24px 20px; }
+    [data-status="ready"] .label svg { width: 1.35rem; height: 1.35rem; }
+}
+@media (max-width: 380px) {
+    summary {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 1px 8px;
+    }
+    summary small { grid-column: 1; margin: 0; }
+    summary small:empty { display: none; }
+    summary::after { grid-column: 2; grid-row: 1 / 3; }
+}

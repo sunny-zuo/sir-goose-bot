@@ -354,6 +354,32 @@ describe('verification adapter', () => {
         expect(remove).not.toHaveBeenCalled();
     });
 
+    it('checks the requesting server first and reports the roles in each server once', async () => {
+        const other = discord();
+        const first = discord('verified', 'SE');
+        const firstGuildId = 'first-guild';
+        Object.assign(first.guild, { id: firstGuildId, name: 'First' });
+        await GuildConfigModel.create({ guildId: firstGuildId, enableVerification: true, verificationRules });
+        await UserModel.create(profile);
+        const client = {
+            guilds: {
+                cache: new Map([
+                    [guildId, other.guild],
+                    [firstGuildId, first.guild],
+                ]),
+            },
+        } as unknown as Client;
+        const onResult = jest.fn();
+        const summary = await assignAllRoles(client, discordId, { firstGuildId, onResult });
+        expect(summary).toMatchObject({ changed: 1, unchanged: 1 });
+        expect(onResult.mock.calls).toEqual([
+            [firstGuildId, { name: 'First', roles: ['verified', 'SE'] }],
+            [guildId, { name: 'CS Club', roles: ['verified', 'SE'] }],
+        ]);
+        expect(first.fetch).toHaveBeenCalledTimes(1);
+        expect(other.fetch).toHaveBeenCalledTimes(1);
+    });
+
     it('retries a failed cross-server lookup before writing and only reports servers needing attention', async () => {
         const { guild, fetch, add } = discord();
         const client = { guilds: { cache: new Map([[guildId, guild]]) } } as unknown as Client;
@@ -369,7 +395,9 @@ describe('verification adapter', () => {
         const { guild, fetch, add, remove } = discord();
         const client = { guilds: { cache: new Map([[guildId, guild]]) } } as unknown as Client;
         fetch.mockRejectedValue(new Error('offline'));
-        expect(await assignAllRoles(client, discordId)).toMatchObject({ failed: 1, affectedServers: [] });
+        const onResult = jest.fn();
+        expect(await assignAllRoles(client, discordId, { onResult })).toMatchObject({ failed: 1, affectedServers: [] });
+        expect(onResult).toHaveBeenCalledWith(guildId, { error: 'lookup-failed' });
         expect(fetch).toHaveBeenCalledTimes(2);
         expect(add).not.toHaveBeenCalled();
         expect(remove).not.toHaveBeenCalled();
@@ -381,7 +409,9 @@ describe('verification adapter', () => {
         jest.spyOn(Modlog, 'logInfoMessage').mockResolvedValue(undefined);
         await UserModel.create(profile);
         await BanModel.create({ userId: 'other-account', guildId, uwid: profile.uwid, bannedBy: 'admin' });
-        const result = await assignAllRoles(client, discordId);
+        const onResult = jest.fn();
+        const result = await assignAllRoles(client, discordId, { onResult });
+        expect(onResult).toHaveBeenCalledWith(guildId, { name: 'CS Club', error: 'banned' });
         expect(result).toMatchObject({ blocked: 1, failed: 0, affectedServers: ['CS Club'] });
         expect(JSON.stringify(result)).not.toContain('other-account');
         expect(fetch).toHaveBeenCalledTimes(1);
@@ -393,7 +423,9 @@ describe('verification adapter', () => {
         const log = jest.spyOn(Modlog, 'logInfoMessage').mockResolvedValue(undefined);
         roles.delete('SE');
         fetch.mockRejectedValueOnce({ code: RESTJSONErrorCodes.UnknownMember });
-        expect(await assignAllRoles(client, discordId)).toMatchObject({ skipped: 1, failed: 0, affectedServers: [] });
+        const onResult = jest.fn();
+        expect(await assignAllRoles(client, discordId, { onResult })).toMatchObject({ skipped: 1, failed: 0, affectedServers: [] });
+        expect(onResult).toHaveBeenCalledWith(guildId, { error: 'not-a-member' });
         expect(log).not.toHaveBeenCalled();
     });
 

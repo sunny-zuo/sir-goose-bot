@@ -21,18 +21,19 @@ import { logger } from '#util/logger';
 function verificationResponse(url: string, isReverify: boolean) {
     const button = new ActionRowBuilder<ButtonBuilder>().addComponents(
         new ButtonBuilder().setLabel('Verify').setStyle(ButtonStyle.Link).setURL(url),
-        new ButtonBuilder().setCustomId('verificationLearnMore').setLabel('Learn More').setStyle(ButtonStyle.Secondary)
+        new ButtonBuilder().setCustomId('verificationLearnMore').setLabel('How it works').setStyle(ButtonStyle.Secondary)
     );
 
     const embed = new EmbedBuilder()
-        .setTitle('Verification Link')
+        .setTitle(isReverify ? 'Refresh your Waterloo profile' : 'Verify with Waterloo')
         .setColor('Blue')
         .setDescription(
             [
-                `Sign in with your UWaterloo account to ${isReverify ? 'reverify' : 'verify'}.`,
-                'Keep this link private.',
-                'Sir Goose reads your profile to confirm you are or were a Waterloo student. You can revoke access at any time.',
-                'Need help? Message the server admins or [join the support server](https://discord.gg/KHByMmrrw2).',
+                'Select **Verify** and sign in to Microsoft with your Waterloo account.',
+                isReverify
+                    ? 'This replaces your linked profile and checks your roles again across servers.'
+                    : 'Sir Goose uses your Waterloo profile to check which roles you get in each server.',
+                '**Keep this link private.** Only use a link you requested yourself.',
             ].join('\n\n')
         );
 
@@ -70,7 +71,10 @@ export async function sendVerificationReplies(
 
 async function syncOrRequestLink(client: Client, interaction: VerificationInteraction): Promise<void> {
     const discordUser = interaction.user;
-    const embed = new EmbedBuilder().setColor('Green').setTimestamp();
+    const embed = new EmbedBuilder().setColor('Green');
+    const actions = new ActionRowBuilder<ButtonBuilder>().addComponents(
+        new ButtonBuilder().setCustomId('requestVerificationLink').setLabel('Check roles').setStyle(ButtonStyle.Primary)
+    );
     if (interaction.guild) {
         const result = await assignGuildRoles(interaction.guild, discordUser.id, { kind: 'verify' });
         if (!result.success) {
@@ -80,15 +84,18 @@ async function syncOrRequestLink(client: Client, interaction: VerificationIntera
                     ? ' Ask an admin to check **Manage Roles** and move the Sir Goose role above it, then try again.'
                     : '';
             embed
-                .setTitle('Could not sync roles')
+                .setTitle('Couldn’t update your roles')
                 .setColor('Orange')
                 .setDescription(describeProblem(result) + retry);
-        } else if (!result.value.desired.length) {
+            await interaction.editReply({ embeds: [embed], components: result.error === 'banned' ? [] : [actions] });
+            return;
+        }
+        if (!result.value.desired.length) {
             embed
                 .setTitle('No matching roles')
                 .setColor('Blue')
                 .setDescription(
-                    'No verification rule in this server matches your profile. Ask a server admin if you expected to receive a role.'
+                    'No roles matched your profile in this server. If you expected a role, ask a server admin to check the verification rules.'
                 );
         } else {
             embed.setTitle('Roles up to date').setDescription(`Your verification roles are ${roleMentions(result.value.desired)}.`);
@@ -111,7 +118,10 @@ async function syncOrRequestLink(client: Client, interaction: VerificationIntera
             embed.setColor('Orange').setDescription('I couldn’t check your roles. Try `/verify` again in a few minutes.');
         }
     }
-    await interaction.editReply({ embeds: [embed] });
+    actions.addComponents(
+        new ButtonBuilder().setCustomId('requestVerificationLink|reverify').setLabel('Sign in again').setStyle(ButtonStyle.Secondary)
+    );
+    await interaction.editReply({ embeds: [embed], components: [actions] });
 }
 
 // Overlapping commands can otherwise deliver an already-replaced link last.
@@ -132,7 +142,7 @@ async function deliverLink(interaction: VerificationInteraction, isReverify: boo
     const embed = new EmbedBuilder()
         .setTitle('Verification link sent')
         .setColor('Blue')
-        .setDescription("I've sent you a verification link. Please check your DMs!");
+        .setDescription('Open your direct messages from Sir Goose and select **Verify**.');
     return { embeds: [embed] };
 }
 

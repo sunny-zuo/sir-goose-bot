@@ -243,21 +243,44 @@ export function assignmentStatus(result: AssignmentResult) {
     return add.length || remove.length || nicknameChanged ? 'changed' : 'unchanged';
 }
 
-export async function assignAllRoles(client: Client, userId: Snowflake) {
+// Only expose data the member can see. Moderation IDs and the raw assignment
+// result stay here, even when a caller wants live updates.
+export type ServerRoleUpdate = { name: string; roles: string[] } | { name?: string; error: SyncProblem['error'] };
+
+type SyncOptions = {
+    firstGuildId?: Snowflake;
+    onResult?: (guildId: Snowflake, update: ServerRoleUpdate) => void;
+};
+
+export async function assignAllRoles(client: Client, userId: Snowflake, { firstGuildId, onResult }: SyncOptions = {}) {
     const affectedServers: string[] = [];
     const summary = { changed: 0, unchanged: 0, blocked: 0, failed: 0, skipped: 0, noMatch: 0, affectedServers };
-    const configs = await GuildModel.find({ enableVerification: true }).select('guildId').lean();
-    for (const { guildId } of configs) {
+
+    async function sync(guildId: Snowflake) {
         const guild = client.guilds.cache.get(guildId);
-        if (!guild) continue;
+        if (!guild) return;
         const result = await assignGuildRoles(guild, userId);
         const status = assignmentStatus(result);
         summary[status]++;
-        // A lookup can fail before Discord confirms membership. Never reveal an unrelated server in a DM.
-        if (!result.success && result.error !== 'lookup-failed' && (status === 'failed' || status === 'blocked')) {
-            affectedServers.push(guild.name);
+        if (result.success) {
+            if (result.value.selection.kind === 'no-match') summary.noMatch++;
+            onResult?.(guildId, {
+                name: guild.name,
+                roles: result.value.desired.map((id) => guild.roles.cache.get(id)?.name ?? 'Unknown role'),
+            });
+        } else {
+            // Discord may have failed before confirming membership.
+            const confirmed = status !== 'skipped' && result.error !== 'lookup-failed';
+            if (confirmed) affectedServers.push(guild.name);
+            onResult?.(guildId, { name: confirmed ? guild.name : undefined, error: result.error });
         }
-        if (result.success && result.value.selection.kind === 'no-match') summary.noMatch++;
+    }
+
+    // The requesting server does not have to wait for the full server list.
+    if (firstGuildId) await sync(firstGuildId);
+    const configs = await GuildModel.find({ enableVerification: true }).select('guildId').lean();
+    for (const { guildId } of configs) {
+        if (guildId !== firstGuildId) await sync(guildId);
     }
     return summary;
 }

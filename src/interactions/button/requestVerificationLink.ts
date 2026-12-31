@@ -8,14 +8,14 @@ export class RequestVerificationLink implements ButtonInteractionHandler {
     readonly client: Client;
     readonly customId = 'requestVerificationLink';
     readonly cooldown: Cooldown;
-    readonly limitMessage = 'Use your most recent Verify button or try again in a few minutes.';
+    readonly limitMessage = 'Please wait a few minutes before checking your roles or requesting another link.';
 
     constructor(client: Client) {
         this.client = client;
         this.cooldown = new Cooldown(600, 5);
     }
 
-    execute(interaction: ButtonInteraction): Promise<void> {
-        return sendVerificationReplies(this.client, interaction);
+    execute(interaction: ButtonInteraction, action?: string): Promise<void> {
+        return sendVerificationReplies(this.client, interaction, action === 'reverify' ? 'reverify' : 'verify');
     }
 }

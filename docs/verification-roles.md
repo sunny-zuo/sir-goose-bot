@@ -21,7 +21,9 @@ If a role update fails or is blocked, the DM names up to five affected servers. 
 
 If Sir Goose can't send you a DM, your **Verify** button appears in a private reply instead. Keep the link private and only use a link you requested yourself.
 
-After Sir Goose saves your Microsoft profile, you can return to Discord while your roles update. If a role is missing, run `/verify` in that server. Use `/reverify` to link or refresh your Microsoft account even when overrides apply. An incomplete response from Microsoft leaves your previous link and roles intact.
+After sign-in, the result page shows the server you started from first. Expand **Other servers** to see your roles elsewhere. If you started in a DM, the list opens automatically. Keep the result link private. It shows server and role names for five minutes.
+
+If a role update fails, your Waterloo account stays linked. Run `/verify` in that server to try again. **Check roles** repeats the check in Discord. Use **Sign in again** or `/reverify` to refresh your Waterloo profile, even when overrides apply. An incomplete response from Microsoft leaves your previous profile and roles intact.
 
 ### Example
 
@@ -89,9 +91,16 @@ You can revoke an override after someone leaves the server. If older data contai
 4. [The Discord adapter](../src/services/roleAssignmentService.ts) checks eligibility to run, prepares the same plan for previews and writes, and applies one role ID at a time. Removal precedes addition. A later Discord failure can leave a partial update. Recompute from the current member state on retry. Nickname or logging failures do not undo role changes.
 5. The bot queues overlapping role writes for one server member. [Override storage](../src/services/verificationOverrides.ts) checks for active overrides when an admin confirms and rejects overlapping creates for the same person and scope. Both guards operate within one bot process. Multiple writers would need coordination across processes.
 
+The [result page](../src/web/verificationPage.ts) and its [assets](../src/web/verification-assets/) are maintained separately from the generated rule builder in `src/web/public/`. Keep the shared `/assets/goose.png` icon when updating that bundle. [Result tracking](../src/web/verificationResults.ts) uses a separate random key in the redirect fragment. The browser sends it only in the Authorization header of `/verified/status`. Checks continue after the page stops polling. Refreshing reads the result without contacting Microsoft or writing roles again.
+
 Run `npm test -- --runInBand` and `npm run typecheck`. The domain tests use plain objects. Integration tests use a temporary MongoDB and simulated Discord members. No Discord token or live database is required.
 
 ### Before deployment
+
+#### Student verification
+
+- Forward the Authorization header on `/verified/status` without logging it. The callback and status requests use the same bot process. A restart discards display results. Members can still use `/verify`.
+- Test an existing button, `/verify` and `/reverify` on desktop and mobile with DMs open and closed. Check that the role list appears after sign-in and that retrying a failed role update needs no second sign-in. Existing server panels and command definitions need no changes.
 
 #### Server override rollout for the bot owner
 
