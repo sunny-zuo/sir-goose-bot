@@ -5,7 +5,9 @@ import { Result } from '#types/index';
 import { parseRoles } from './verificationRoles';
 
 export function serializeVerificationRules(verificationRules: VerificationRules | undefined): string {
-    if (!verificationRules) {
+    // A new server can already have two empty lists from the Mongoose schema.
+    const unverified = verificationRules?.unverified?.roles;
+    if (!verificationRules || (!verificationRules.rules.length && !unverified?.length)) {
         return '';
     }
 
@@ -26,11 +28,7 @@ export function serializeVerificationRules(verificationRules: VerificationRules 
 
     const exportData: VerificationImportV2 = { v: 2, rules: serializedRules };
 
-    if (verificationRules.unverified?.roles?.length) {
-        exportData.unverified = {
-            roles: verificationRules.unverified.roles.map((role) => role.name),
-        };
-    }
+    if (unverified?.length) exportData.unverified = { roles: unverified.map((role) => role.name) };
 
     return JSON.stringify(exportData);
 }

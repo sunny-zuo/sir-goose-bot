@@ -85,6 +85,7 @@
       <td>
         <div class="row-actions">
           <button data-action="edit"><svg aria-hidden="true"><use href="assets/icons.svg#edit"></use></svg></button>
+          <button data-action="duplicate"><svg aria-hidden="true"><use href="assets/icons.svg#duplicate"></use></svg></button>
           <button data-action="remove"><svg aria-hidden="true"><use href="assets/icons.svg#remove"></use></svg></button>
         </div>
       </td>
@@ -143,7 +144,6 @@
       <div id="edit-roles" class="roles"></div>
       <p id="editor-error" role="alert"></p>
       <div class="actions">
-        <button type="button" class="link" id="duplicate" hidden>Duplicate</button>
         <button class="button" type="button" data-close>Cancel</button>
         <button id="save" class="button primary">Save</button>
       </div>
@@ -220,10 +220,10 @@
     <p>Editing an existing server? Import the full rules from <code>/verifyrules</code> first.</p>
     <h3>Verified members</h3>
     <p>Put specific rules first. The department and start year must both match. Include every role to assign in that rule.</p>
-    <p>To copy a rule, open it and select <strong>Duplicate</strong>. Drag a rule to reorder it or select the six dots to choose a position.</p>
+    <p>The copy icon opens an editable copy. <strong>Add copy</strong> places it above the original. Drag a rule to reorder it or select the six dots to choose a position.</p>
     <p>A <strong>Skipped</strong> rule never applies. Select an underlined rule number to see which rule takes priority.</p>
     <h3>Unverified roles</h3>
-    <p>Members get these roles on join and lose them when they verify. They also apply after the last qualifying override is removed. Bulk updates skip unverified members.</p>
+    <p>Unverified members get these roles on join. When they verify, they keep only the ones their matching rule grants. These roles also apply after the last qualifying override is removed. Bulk updates skip unverified members.</p>
     <h3>Apply changes</h3>
     <p>Export and paste into <code>/verifyrules</code> → <strong>Update Rules</strong>. Use exact role names and review removals before syncing. Sir Goose can remove roles assigned by hand.</p>
     <a class="setup" href="https://sir-goose.notion.site/sir-goose/Setting-Up-Verification-0f309b2a00fc4e198b5f2182d2452fcd" target="_blank" rel="noopener noreferrer">Setup guide</a>

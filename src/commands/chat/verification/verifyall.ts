@@ -64,16 +64,23 @@ export async function offerBulkSync(interaction: ChatInputCommandInteraction | M
         retired.length > 0 &&
         retired.length <= 40 &&
         retired.every(({ id }) => id !== guild.id && available.get(id)?.editable);
-    const lines = checked.success
-        ? [
-              `**Roles to sync**  ${roleMentions([...checked.value.managed.keys()], 40)}`,
-              'Sync applies to linked accounts and complete overrides. It can remove roles assigned manually.',
-          ]
-        : [describeProblem(checked, retired.length ? 15 : 20)];
-    if (checked.success && checked.value.unverifiedRoleIds.length) {
-        lines.push(
-            `**Unverified roles**  ${roleMentions(checked.value.unverifiedRoleIds, 40)}\nMembers get these on join. This sync skips unverified members.`
-        );
+    const lines: string[] = [];
+    if (checked.success) {
+        const { unverifiedRoleIds } = checked.value;
+        const otherRoles = [...managed.keys()].filter((id) => !unverifiedRoleIds.includes(id));
+        lines.push('Sync applies to linked accounts and complete overrides. It can remove roles assigned manually.');
+        if (unverifiedRoleIds.length) {
+            lines.push(
+                `**Unverified roles**  ${roleMentions(unverifiedRoleIds, 40)}\n` +
+                    'This sync skips unverified members. It removes these roles from verified members unless their first matching rule grants them.'
+            );
+        }
+        if (otherRoles.length) {
+            const label = unverifiedRoleIds.length ? 'Other roles to sync' : 'Roles to sync';
+            lines.push(`**${label}**  ${roleMentions(otherRoles, 40)}`);
+        }
+    } else {
+        lines.push(describeProblem(checked, retired.length ? 15 : 20));
     }
     if (retired.length) {
         const names = roleMentions(

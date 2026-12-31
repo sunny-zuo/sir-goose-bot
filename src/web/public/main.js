@@ -73,7 +73,8 @@ function renderList() {
         const grip = action('move', `Move rule ${number}`, () => openMove(index, rules.length, move));
         grip.title = 'Drag to reorder or click to choose a position';
         grip.disabled = rules.length === 1;
-        action('edit', `Edit rule ${number}`, () => openEditor(draft, index, commit));
+        action('edit', `Edit rule ${number}`, () => openEditor(draft, { action: 'edit', index }, commit));
+        action('duplicate', `Duplicate rule ${number}`, () => openEditor(draft, { action: 'duplicate', index }, commit));
         action('remove', `Remove rule ${number}`, () => {
             confirmRemoval(`Remove rule ${number}?`, 'Members will use the next matching rule, if any.', () => {
                 commit({ ...draft, rules: rules.filter((_, i) => i !== index) });

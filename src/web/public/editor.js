@@ -13,27 +13,16 @@ const role = get('role');
 const error = get('editor-error');
 export function openEditor(draft, target, save) {
     const unverified = target === 'unverified';
-    const existing = typeof target === 'number' ? draft.rules[target] : undefined;
-    let adding = target === 'new';
+    const source = typeof target === 'object' ? target : undefined;
+    const existing = source && draft.rules[source.index];
+    const duplicate = source?.action === 'duplicate';
     let roles = [...(unverified ? draft.unverified.roles : (existing?.roles ?? []))];
     form.reset();
     error.textContent = '';
-    get('editor-title').textContent = typeof target === 'number' ? `Edit rule ${target + 1}` : unverified ? 'Unverified roles' : 'Add rule';
-    get('save').textContent = adding ? 'Add rule' : 'Save';
-    const duplicate = get('duplicate');
-    duplicate.hidden = !existing;
-    duplicate.onclick = () => {
-        if (typeof target !== 'number')
-            return;
-        adding = true;
-        duplicate.hidden = true;
-        get('editor-title').textContent = `Copy of rule ${target + 1}`;
-        get('save').textContent = 'Add copy';
-        if (!year.disabled)
-            year.select();
-        else
-            (department.hidden ? text : department).focus();
-    };
+    get('editor-title').textContent = source
+        ? `${duplicate ? 'Copy of' : 'Edit'} rule ${source.index + 1}`
+        : unverified ? 'Unverified roles' : 'Add rule';
+    get('save').textContent = duplicate ? 'Add copy' : target === 'new' ? 'Add rule' : 'Save';
     get('conditions').hidden = unverified;
     get('role-label').classList.toggle('sr-only', unverified);
     const byText = existing?.match === 'begins' || existing?.match === 'contains';
@@ -108,9 +97,9 @@ export function openEditor(draft, target, save) {
         event.preventDefault();
         const pending = role.value.trim() ? [...roles, role.value] : roles;
         const next = { ...draft, rules: [...draft.rules] };
-        const position = target === 'new' ? insertionIndex(draft.rules) : target;
+        const position = target === 'new' ? insertionIndex(draft.rules) : source?.index;
         try {
-            if (position === 'unverified') {
+            if (position === undefined) {
                 next.unverified = { roles: roleNames(pending, true) };
             }
             else {
@@ -122,10 +111,10 @@ export function openEditor(draft, target, save) {
                     year: year.value,
                 });
                 // Place a copy just above its source so a general rule can be copied into a specific one.
-                if (adding)
-                    next.rules.splice(position, 0, rule);
-                else
+                if (source?.action === 'edit')
                     next.rules[position] = rule;
+                else
+                    next.rules.splice(position, 0, rule);
             }
         }
         catch (problem) {
@@ -134,10 +123,13 @@ export function openEditor(draft, target, save) {
             return;
         }
         dialog.close();
-        save(next, position === 'unverified' ? undefined : position);
+        save(next, position);
     };
     updateYear();
     showRoles();
     dialog.showModal();
-    (unverified ? role : byText ? text : department).focus();
+    if (duplicate && !year.disabled)
+        year.select();
+    else
+        (unverified ? role : byText ? text : department).focus();
 }
