@@ -48,8 +48,8 @@ You need **Manage Server** and **Manage Roles** across the server. Only you can 
 
 - Run `/verifycheck` to check the rules and Sir Goose’s access to the roles. If you use nickname updates or the moderation log, the check also covers those permissions.
 - Run `/verifycheck member:@Sam` or choose **Apps → Check Verification** on Sam’s profile. You’ll see their verification status for this server, the first matching rule number, expected roles and any proposed changes. A blocked check explains what to fix. The reply omits Waterloo profile details.
-- **Sync roles** applies the listed changes to that member only, leaving their nickname alone. Sir Goose checks your permissions and the proposed changes again. If the preview is out of date or a role update fails, rerun the check before trying again.
-- **Create override** opens the [server override form](#managing-server-overrides) with the member selected. If they already have a server override, use `/verifyoverride view` to review it.
+- **Sync roles** applies the listed changes to that member only, leaving their nickname alone. Sir Goose checks your permissions and the proposed changes again. If the preview is out of date or a role update fails, run `/verifycheck` again and select the same member.
+- **Create override** opens the [server override form](#managing-server-overrides) with the member selected. If a server override is active, choose **View override** to review it privately.
 
 ### Changing rules
 

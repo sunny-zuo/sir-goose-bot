@@ -1,4 +1,5 @@
 import {
+    ButtonInteraction,
     ChatInputCommandInteraction,
     ActionRowBuilder,
     ButtonBuilder,
@@ -19,7 +20,7 @@ import { handleDeleteOverride } from './verifyOverrideDelete';
 import { catchUnknownMessage, waitForButton } from '#util/message';
 
 export async function handleViewOverride(
-    interaction: ChatInputCommandInteraction | StringSelectMenuInteraction,
+    interaction: ChatInputCommandInteraction | StringSelectMenuInteraction | ButtonInteraction,
     targetUser: User,
     guild: Guild
 ): Promise<void> {

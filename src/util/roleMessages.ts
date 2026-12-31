@@ -33,12 +33,15 @@ const fieldLabels = {
     'unverified.roles': 'unverified role list',
 };
 
+export function invalidRuleDescription({ ruleIndex, field }: Extract<SyncProblem, { error: 'invalid-rules' }>): string {
+    const where = ruleIndex === undefined ? 'Verification settings' : `Rule #${ruleIndex + 1}`;
+    return `${where} — invalid ${fieldLabels[field]}.`;
+}
+
 export function describeProblem(problem: SyncProblem, limit = 5): string {
     switch (problem.error) {
-        case 'invalid-rules': {
-            const where = problem.ruleIndex === undefined ? 'Verification settings' : `Rule #${problem.ruleIndex + 1}`;
-            return `${where} — invalid ${fieldLabels[problem.field]}. Ask an admin to check ${inlineCode('/verifyrules')}.`;
-        }
+        case 'invalid-rules':
+            return `${invalidRuleDescription(problem)} Ask an admin to check ${inlineCode('/verifyrules')}.`;
         case 'unmanageable-roles': {
             const { missing, restricted } = problem;
             const lines: string[] = [];

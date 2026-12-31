@@ -33,6 +33,14 @@ const profile = {
     department: 'PrivateProgram',
     o365CreatedDate: new Date('2023-06-01'),
 };
+const serverOverride = {
+    guildId,
+    discordId,
+    scope: OverrideScope.GUILD,
+    createdBy: 'privateCreator',
+    department: profile.department,
+    o365CreatedDate: profile.o365CreatedDate,
+};
 const role = (id: string) => ({ id, name: id, editable: true });
 const verificationRules = {
     baseYear: 2023,
@@ -47,7 +55,14 @@ const verificationRules = {
 
 function request(action = 'verifycheckCancel', current: string[] = []) {
     const user = { id: 'admin' };
-    const targetUser = { id: discordId, bot: false, username: 'PrivateUsername' };
+    const targetUser = {
+        id: discordId,
+        bot: false,
+        username: 'PrivateUsername',
+        displayName: 'Test Member',
+        displayAvatarURL: () => 'https://example.com/test.png',
+        toString: () => `<@${discordId}>`,
+    };
     const permissions = new PermissionsBitField(VERIFICATION_ADMIN_PERMISSIONS);
     const cache = new Map(current.map((id) => [id, role(id)]));
     const roles = {
@@ -74,6 +89,7 @@ function request(action = 'verifycheckCancel', current: string[] = []) {
         inCachedGuild: () => true,
         member: { permissions },
         update: jest.fn(),
+        deferReply: jest.fn(),
         editReply: jest.fn(),
         showModal: jest.fn(),
     };
@@ -208,21 +224,55 @@ describe('private member checks', () => {
         expect(roles.add).not.toHaveBeenCalled();
     });
 
-    it('uses an existing server override without showing its fields or offering a duplicate', async () => {
-        await VerificationOverrideModel.create({
-            guildId,
-            discordId,
-            scope: OverrideScope.GUILD,
-            createdBy: 'privateCreator',
-            department: profile.department,
-            o365CreatedDate: profile.o365CreatedDate,
-        });
-        const { run, prompt } = request(undefined, ['verified']);
+    it('shows a server override only on request and lets the admin review deletion without changing anything', async () => {
+        await VerificationOverrideModel.create(serverOverride);
+        const { run, interaction, choice, roles } = request('verifycheckOverride', ['verified']);
+        const review = { ...choice, customId: 'verifyoverrideViewDelete', deferUpdate: jest.fn() };
+        const cancel = { ...choice, customId: 'verifyoverrideCancel' };
+        const view = { awaitMessageComponent: jest.fn().mockResolvedValueOnce(review).mockResolvedValueOnce(cancel) };
+        choice.editReply.mockResolvedValue(view);
+
         const report = await run('menu');
-        expect(report.embeds[0].toJSON().description).toContain('Matched rule #2');
+        const { description } = report.embeds[0].toJSON();
+        expect(description).toContain('Matched rule #2');
+        expect(description).toContain('Server override active');
         expect(JSON.stringify(report)).not.toMatch(/private|2023/i);
-        expect(report.components).toEqual([]);
-        expect(prompt.awaitMessageComponent).not.toHaveBeenCalled();
+        expect(report.components[0].toJSON().components).toMatchObject([{ label: 'View override', custom_id: choice.customId }]);
+        expect(choice.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+        expect(interaction.editReply).toHaveBeenLastCalledWith({ components: [] });
+        const details = choice.editReply.mock.calls[0][0];
+        expect(details.embeds[0].toJSON().description).toContain(profile.department);
+        expect(details.components[0].toJSON().components[0].custom_id).toBe(review.customId);
+        const deletion = choice.editReply.mock.calls[1][0].embeds[0].toJSON();
+        expect(deletion.fields[1].value).toContain('Remove <@&verified>');
+        expect(roles.remove).not.toHaveBeenCalled();
+        expect(roles.add).not.toHaveBeenCalled();
+        expect(await VerificationOverrideModel.countDocuments({ deleted: { $exists: false } })).toBe(1);
+    });
+
+    it('keeps global overrides private and still offers to create a server override', async () => {
+        await VerificationOverrideModel.create({ ...serverOverride, guildId: 'GLOBAL', scope: OverrideScope.GLOBAL });
+        const { run, choice } = request('verifycheckOverride', ['verified']);
+        const report = await run();
+        expect(report.embeds[0].toJSON().description).toContain('Matched rule #2');
+        expect(JSON.stringify(report)).not.toMatch(/global|private|2023|override active/i);
+        expect(report.components[0].toJSON().components).toMatchObject([{ label: 'Create override' }]);
+        expect(choice.showModal).toHaveBeenCalledTimes(1);
+        expect(choice.deferReply).not.toHaveBeenCalled();
+    });
+
+    it('rechecks server access before opening an existing override', async () => {
+        await VerificationOverrideModel.create(serverOverride);
+        const { run, choice, prompt } = request('verifycheckOverride');
+        prompt.awaitMessageComponent.mockImplementation(async () => {
+            const config = await GuildConfigModel.findOne({ guildId }).orFail();
+            config.enableVerification = false;
+            await config.save();
+            return choice;
+        });
+        await run();
+        expect(choice.editReply).toHaveBeenCalledWith(expect.stringContaining('Verification is not enabled'));
+        expect(JSON.stringify(choice.editReply.mock.calls)).not.toMatch(/private|2023/i);
     });
 
     it.each(['menu', 'member', 'server'] as const)('refuses channel-only permissions on %s', async (entry) => {
@@ -260,7 +310,9 @@ describe('private member checks', () => {
             return choice;
         });
         await run();
-        expect(choice.editReply.mock.calls[0][0].embeds[0].toJSON().description).toContain('No roles were updated');
+        const { description } = choice.editReply.mock.calls[0][0].embeds[0].toJSON();
+        expect(description).toContain('No roles were updated');
+        expect(description).toMatch(/\/verifycheck.*select this member/);
         expect(roles.remove).not.toHaveBeenCalled();
         expect(roles.add).not.toHaveBeenCalled();
     });
@@ -284,6 +336,7 @@ describe('private member checks', () => {
         expect([...roles.cache.keys()]).toEqual([]);
         const result = choice.editReply.mock.calls[0][0].embeds[0].toJSON();
         expect(result.description).toContain('Some roles changed. I couldn’t add <@&verified>');
+        expect(result.description).toMatch(/\/verifycheck.*select this member/);
         expect(result.description).not.toContain('Private');
     });
 
@@ -335,10 +388,17 @@ describe('server setup checks', () => {
             expect(description).toContain(issue);
     });
 
+    it.each(['server', 'member'] as const)('gives the admin an actionable fix for invalid rules in the %s report', async (entry) => {
+        await GuildConfigModel.updateOne({ guildId }, { $set: { 'verificationRules.rules.0.matchType': 'invalid' } });
+        const { run } = request();
+        const { description } = (await run(entry)).embeds[0].toJSON();
+        expect(description).toMatch(/Rule #1.*department match.*\/verifyrules/);
+        expect(description).not.toMatch(/ask an admin/i);
+    });
+
     it.each([
         [{ enableVerification: false }, '/config'],
         [{ verificationRules: { rules: [] } }, '/verifyrules'],
-        [{ 'verificationRules.rules.0.matchType': 'invalid' }, 'Rule #1'],
     ] as const)('points to the fix for %j', async (settings, hint) => {
         await GuildConfigModel.updateOne({ guildId }, { $set: settings });
         const { run } = request();

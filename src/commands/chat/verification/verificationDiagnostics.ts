@@ -1,13 +1,13 @@
-import { EmbedBuilder, Guild, PermissionFlagsBits, userMention } from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, Guild, PermissionFlagsBits, userMention } from 'discord.js';
 import { guildRoleRules } from '#services/guildRoleRules';
-import type { SyncProblem } from '#services/roleAssignmentService';
-import type { RolePlan } from '#src/verification/roles';
-import type { ResultSuccess } from '#types/index';
+import type { AdminSyncPreview, AssignmentResult, SyncProblem } from '#services/roleAssignmentService';
 import { GuildConfigCache } from '#util/guildConfigCache';
 import { Modlog } from '#util/modlog';
-import { describeProblem, roleChangePreview, roleMentions } from '#util/roleMessages';
+import { describeProblem, invalidRuleDescription, roleChangePreview, roleMentions } from '#util/roleMessages';
 
 const verificationOff = 'Verification is off. Enable it in `/config` → **Verification**.';
+
+export const recheckMember = 'Run `/verifycheck` again and select this member.';
 
 function nextStep(problem: SyncProblem): string {
     switch (problem.error) {
@@ -15,15 +15,17 @@ function nextStep(problem: SyncProblem): string {
             return verificationOff;
         case 'no-rules':
             return 'Set up verification roles with `/verifyrules`.';
+        case 'invalid-rules':
+            return `${invalidRuleDescription(problem)} Check \`/verifyrules\`.`;
         case 'banned':
             return 'An active ban prevents role updates.';
         case 'incomplete-profile':
             return 'Ask this member to run `/reverify` to finish linking their account.';
         case 'plan-changed':
-            return 'The preview changed. No roles were updated. Run `/verifycheck` again to review the changes.';
+            return `The preview changed. No roles were updated. ${recheckMember}`;
         case 'partial-update':
         case 'update-failed':
-            return `${describeProblem(problem)} Check my role permissions and run \`/verifycheck\` again.`;
+            return `${describeProblem(problem)} Check my role permissions. ${recheckMember}`;
         default:
             return describeProblem(problem);
     }
@@ -36,18 +38,44 @@ export function checkProblem(userId: string, problem: SyncProblem) {
         .setDescription(`${userMention(userId)}\n\n${nextStep(problem)}`);
 }
 
-export function memberReport(guild: Guild, userId: string, preview: ResultSuccess<RolePlan>) {
+export function syncReport(userId: string, result: AssignmentResult) {
+    if (!result.success) return checkProblem(userId, result);
+    return new EmbedBuilder()
+        .setTitle('Roles synced')
+        .setColor('Green')
+        .setDescription(`Verification roles are up to date for ${userMention(userId)}.`);
+}
+
+export function memberReport(guild: Guild, userId: string, preview: AdminSyncPreview) {
     const { selection, desired, remove } = preview.value;
     const status = selection.kind === 'unverified' ? 'Unverified' : 'Verified for this server';
     const match = selection.kind === 'matched' ? ` · Matched rule #${selection.ruleIndex + 1}` : '';
-    const header = `${userMention(userId)} · **${status}**${match}\n\n**Expected roles**\n${roleMentions(desired) || 'None'}\n\n`;
+    const override = preview.hasGuildOverride ? '\nServer override active' : '';
+    const header = `${userMention(userId)} · **${status}**${match}${override}\n\n**Expected roles**\n${roleMentions(desired) || 'None'}\n\n`;
     const { text, files } = roleChangePreview(guild, [{ preview }], 4096 - header.length);
     const embed = new EmbedBuilder()
         .setTitle('Verification check')
         .setColor('Blue')
         .setDescription(header + text);
     if (remove.length) embed.setFooter({ text: 'Sync can remove roles that were assigned manually.' });
-    return { embeds: [embed], files };
+    const canSync = preview.value.add.length > 0 || remove.length > 0;
+    const row = new ActionRowBuilder<ButtonBuilder>();
+    if (canSync) {
+        row.addComponents(
+            new ButtonBuilder()
+                .setCustomId('verifycheckSync')
+                .setLabel('Sync roles')
+                .setStyle(remove.length ? ButtonStyle.Danger : ButtonStyle.Primary)
+        );
+    }
+    row.addComponents(
+        new ButtonBuilder()
+            .setCustomId('verifycheckOverride')
+            .setLabel(preview.hasGuildOverride ? 'View override' : 'Create override')
+            .setStyle(ButtonStyle.Secondary)
+    );
+    if (canSync) row.addComponents(new ButtonBuilder().setCustomId('verifycheckCancel').setLabel('Cancel').setStyle(ButtonStyle.Secondary));
+    return { canSync, reply: { embeds: [embed], files, components: [row] } };
 }
 
 export async function serverReport(guild: Guild) {

@@ -25,6 +25,7 @@ export type SyncProblem =
 
 export type AssignmentResult = ResultSuccess<RolePlan & { nicknameChanged: boolean }> | SyncProblem;
 export type RolePreview = ResultSuccess<RolePlan> | SyncProblem;
+export type AdminSyncPreview = ResultSuccess<RolePlan> & { hasGuildOverride: boolean };
 
 type PreparedMember = {
     member: GuildMember;
@@ -33,6 +34,8 @@ type PreparedMember = {
     user: User | null;
     overrideCreator?: string;
 };
+
+type PreviewRequest = { kind: 'override-preview'; change?: GuildOverrideChange } | { kind: 'admin-sync' };
 
 type SyncRequest =
     | { kind: 'sync' | 'verify' }
@@ -43,7 +46,7 @@ type SyncRequest =
 async function prepareMember(
     guild: Guild,
     userId: string,
-    request: SyncRequest | { kind: 'preview'; change?: GuildOverrideChange } | { kind: 'admin-preview' },
+    request: SyncRequest | PreviewRequest,
     forceRefresh = false
 ): Promise<ResultSuccess<PreparedMember> | SyncProblem> {
     try {
@@ -58,7 +61,7 @@ async function prepareMember(
         const member = await guild.members.fetch({ user: userId, force: !bulk || forceRefresh });
         if (member.user.bot) return { success: false, error: 'bot' };
 
-        const change = request.kind === 'preview' ? request.change : undefined;
+        const change = request.kind === 'override-preview' ? request.change : undefined;
         const { user, guildOverride, identity } = await loadIdentity(userId, guild.id, change);
         if (change?.kind === 'create' && guildOverride) return { success: false, error: 'existing-override' };
 
@@ -86,10 +89,12 @@ async function prepareMember(
         }
 
         // An admin may have edited the rules while this request waited on Discord or Mongo.
-        const adminSync = request.kind === 'admin-preview' || request.kind === 'admin-sync';
+        const adminSync = request.kind === 'admin-sync';
         // The returned role list excludes deleted roles that can linger in the cache.
-        const available = adminSync ? await guild.roles.fetch() : guild.roles.cache;
-        const config = await GuildConfigCache.fetchConfig(guild.id, adminSync);
+        const [config, available] = await Promise.all([
+            GuildConfigCache.fetchConfig(guild.id, adminSync),
+            adminSync ? guild.roles.fetch() : guild.roles.cache,
+        ]);
         if (bulk && config.updatedAt?.getTime() !== bulk.revision) return { success: false, error: 'settings-changed' };
         const rules = guildRoleRules(config, available, { cleanup: bulk?.cleanup, unverified: identity.kind === 'unverified' });
         if (!rules.success) return rules;
@@ -112,18 +117,22 @@ async function prepareMember(
     }
 }
 
-export async function previewGuildRoles(guild: Guild, userId: string, change?: GuildOverrideChange): Promise<RolePreview> {
+// Previews wait for an in-flight write, but never join the write queue themselves.
+async function preparePreview(guild: Guild, userId: string, request: PreviewRequest) {
     await activeSyncs.get(`${guild.id}:${userId}`);
-    const prepared = await prepareMember(guild, userId, { kind: 'preview', change });
+    return prepareMember(guild, userId, request);
+}
+
+export async function previewGuildRoles(guild: Guild, userId: string, change?: GuildOverrideChange): Promise<RolePreview> {
+    const prepared = await preparePreview(guild, userId, { kind: 'override-preview', change });
     return prepared.success ? { success: true, value: prepared.value.plan } : prepared;
 }
 
-export async function previewAdminSync(guild: Guild, userId: string) {
-    await activeSyncs.get(`${guild.id}:${userId}`);
-    const prepared = await prepareMember(guild, userId, { kind: 'admin-preview' });
+export async function previewAdminSync(guild: Guild, userId: string): Promise<AdminSyncPreview | SyncProblem> {
+    const prepared = await preparePreview(guild, userId, { kind: 'admin-sync' });
     if (!prepared.success) return prepared;
     const { plan, overrideCreator } = prepared.value;
-    return { success: true, value: plan, hasGuildOverride: Boolean(overrideCreator) } as const;
+    return { success: true, value: plan, hasGuildOverride: Boolean(overrideCreator) };
 }
 
 // Serialize the entire read/plan/write sequence for one membership. Other members

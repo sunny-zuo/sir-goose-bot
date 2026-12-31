@@ -1,15 +1,10 @@
 import {
-    ActionRowBuilder,
     ApplicationCommandOptionType,
-    ButtonBuilder,
-    ButtonStyle,
     ChatInputCommandInteraction,
     CommandInteractionOptionResolver,
-    EmbedBuilder,
     MessageFlags,
     User,
     UserContextMenuCommandInteraction,
-    userMention,
 } from 'discord.js';
 import type Client from '#src/Client';
 import { ChatCommand } from '../ChatCommand';
@@ -19,7 +14,9 @@ import { canManageVerification } from '#util/verificationAccess';
 import { catchUnknownMessage, waitForButton } from '#util/message';
 import { logger } from '#util/logger';
 import { openOverrideForm } from './verifyOverrideFlows/verifyOverrideForm';
-import { memberReport, serverReport, checkProblem } from './verificationDiagnostics';
+import { beginOverride } from './verifyOverrideFlows/verifyOverrideAccess';
+import { handleViewOverride } from './verifyOverrideFlows/verifyOverrideView';
+import { checkProblem, memberReport, recheckMember, serverReport, syncReport } from './verificationDiagnostics';
 
 export class VerifyCheck extends ChatCommand {
     constructor(client: Client) {
@@ -65,7 +62,9 @@ export async function checkVerification(interaction: ChatInputCommandInteraction
         logger.error({ guildId: interaction.guild.id, error: error?.name }, 'Could not finish verification check');
         await interaction
             .editReply({
-                content: 'I couldn’t finish the check. Run `/verifycheck` again to see the latest roles.',
+                content: target
+                    ? `I couldn’t finish the check. ${recheckMember}`
+                    : 'I couldn’t check this server. Try `/verifycheck` again.',
                 embeds: [],
                 components: [],
                 attachments: [],
@@ -82,29 +81,8 @@ async function checkMember(interaction: ChatInputCommandInteraction<'cached'> | 
         return;
     }
 
-    const plan = preview.value;
-    const canSync = plan.add.length > 0 || plan.remove.length > 0;
-    const row = new ActionRowBuilder<ButtonBuilder>();
-    if (canSync) {
-        row.addComponents(
-            new ButtonBuilder()
-                .setCustomId('verifycheckSync')
-                .setLabel('Sync roles')
-                .setStyle(plan.remove.length ? ButtonStyle.Danger : ButtonStyle.Primary)
-        );
-    }
-    if (!preview.hasGuildOverride) {
-        row.addComponents(
-            new ButtonBuilder().setCustomId('verifycheckOverride').setLabel('Create override').setStyle(ButtonStyle.Secondary)
-        );
-    }
-    if (canSync) row.addComponents(new ButtonBuilder().setCustomId('verifycheckCancel').setLabel('Cancel').setStyle(ButtonStyle.Secondary));
-
-    const message = await interaction.editReply({
-        ...memberReport(guild, target.id, preview),
-        components: row.components.length ? [row] : [],
-    });
-    if (!row.components.length) return;
+    const { canSync, reply } = memberReport(guild, target.id, preview);
+    const message = await interaction.editReply(reply);
     const choice = await waitForButton(message, interaction.user.id);
     if (!choice) {
         await interaction.editReply({ components: [] }).catch(catchUnknownMessage);
@@ -114,7 +92,13 @@ async function checkMember(interaction: ChatInputCommandInteraction<'cached'> | 
         await choice.update({ content: permissionError, embeds: [], components: [], attachments: [] });
         return;
     }
-    if (choice.customId === 'verifycheckOverride' && !preview.hasGuildOverride) {
+    if (choice.customId === 'verifycheckOverride') {
+        if (preview.hasGuildOverride) {
+            const server = await beginOverride(choice);
+            await interaction.editReply({ components: [] }).catch(catchUnknownMessage);
+            if (server) await handleViewOverride(choice, target, server);
+            return;
+        }
         await openOverrideForm(choice, { users: [target], values: {} });
         await interaction.editReply({ components: [] }).catch(catchUnknownMessage);
         return;
@@ -125,12 +109,6 @@ async function checkMember(interaction: ChatInputCommandInteraction<'cached'> | 
     }
 
     await choice.update({ content: 'Syncing roles…', components: [] });
-    const result = await assignGuildRoles(guild, target.id, { kind: 'admin-sync', approved: plan, requestedBy: choice.user.id });
-    const embed = result.success
-        ? new EmbedBuilder()
-              .setTitle('Roles synced')
-              .setColor('Green')
-              .setDescription(`Verification roles are up to date for ${userMention(target.id)}.`)
-        : checkProblem(target.id, result);
-    await choice.editReply({ content: null, embeds: [embed], components: [], attachments: [] });
+    const result = await assignGuildRoles(guild, target.id, { kind: 'admin-sync', approved: preview.value, requestedBy: choice.user.id });
+    await choice.editReply({ content: null, embeds: [syncReport(target.id, result)], components: [], attachments: [] });
 }
