@@ -18,6 +18,7 @@ COPY package.json package-lock.json .npmrc ./
 RUN npm ci --omit=dev && npm cache clean --force && mkdir -p logs src/data/verification && chown node:node logs
 COPY --from=builder /usr/src/goose/dist dist
 COPY src/web/public src/web/public
+COPY src/web/verification-assets src/web/verification-assets
 
 ARG GIT_COMMIT
 ENV GIT_COMMIT=$GIT_COMMIT

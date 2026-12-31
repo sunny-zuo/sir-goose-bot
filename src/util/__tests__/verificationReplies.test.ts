@@ -1,3 +1,4 @@
+import { VerifyButton } from '#commands/chat/verification/verifybutton';
 import { Verify } from '#commands/chat/verification/verify';
 import { ReVerify } from '#commands/chat/verification/reverify';
 import { GuildConfigCache } from '#util/guildConfigCache';
@@ -78,7 +79,7 @@ it.each<[roles.SyncProblem, string]>([
     jest.spyOn(roles, 'assignGuildRoles').mockResolvedValue(failure);
     const { interaction, response } = request();
     await sendVerificationReplies(client, interaction);
-    expect(response().title).toBe('Could not sync roles');
+    expect(response().title).toBe('Couldn’t update your roles');
     expect(response().description).toContain(expected);
     expect(response().description).not.toContain('other-account');
     if (failure.error === 'update-failed' || failure.error === 'partial-update') {
@@ -190,6 +191,8 @@ describe('verification link delivery', () => {
         expect(UserModel.updateOne).toHaveBeenCalledTimes(1);
         expect(send).toHaveBeenCalledTimes(1);
         const dm = send.mock.calls[0][0];
+        expect(dm.embeds[0].toJSON().title).toBe(entry === '/reverify' ? 'Refresh your Waterloo profile' : 'Verify with Waterloo');
+        expect(dm.embeds[0].toJSON().description).toContain('Keep this link private');
         expect(dm.embeds[0].toJSON().description).not.toMatch(/expir|hours?/i);
         expect(dm.components[0].toJSON().components[0].url).toMatch(/^https:\/\/example\.com\/verify\/[\w-]{43}$/);
         expect(response().title).toBe('Verification link sent');
@@ -206,8 +209,54 @@ describe('verification link delivery', () => {
         expect(send).toHaveBeenCalledTimes(1);
         const original = send.mock.calls[0][0];
         expect(editReply).toHaveBeenCalledWith(original);
-        expect(response().title).toBe('Verification Link');
+        expect(response().title).toBe(original.embeds[0].toJSON().title);
         expect(JSON.stringify(jest.mocked(Modlog.logUserAction).mock.calls)).not.toContain('/verify/');
+    });
+
+    it('posts a public Verify button without a personal link and gives private help on the existing ID', async () => {
+        const { interaction, deferReply } = request();
+        const post = jest.fn();
+        const args = { getBoolean: () => true, getString: () => null } as unknown as Parameters<VerifyButton['execute']>[1];
+        await new VerifyButton(client).execute(Object.assign(interaction, { channel: { isSendable: () => true, send: post } }), args);
+        expect(deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+        const panel = post.mock.calls[0][0];
+        expect(panel.components[0].toJSON().components).toMatchObject([
+            { custom_id: 'requestVerificationLink' },
+            { custom_id: 'verificationLearnMore' },
+        ]);
+        expect(JSON.stringify(panel)).not.toContain('/verify/');
+        const reply = jest.fn();
+        await buttons.get('verificationLearnMore')!.execute({ reply } as unknown as ButtonInteraction);
+        const faq = reply.mock.calls[0][0];
+        expect(faq.flags).toBe(MessageFlags.Ephemeral);
+        expect(faq.embeds[0].toJSON()).toBeDefined();
+    });
+
+    it('retries a partial role update privately and only starts another sign-in when requested', async () => {
+        jest.mocked(roles.assignGuildRoles)
+            .mockResolvedValueOnce({ success: false, error: 'partial-update', roleId: '123', action: 'add' })
+            .mockResolvedValueOnce({
+                success: true,
+                value: { selection: { kind: 'matched', ruleIndex: 0 }, desired: ['123'], add: ['123'], remove: [], nicknameChanged: false },
+            });
+        const first = request();
+        await verify.execute(first.interaction);
+        const actions = first.editReply.mock.calls[0][0].components[0].toJSON().components;
+        expect(actions).toMatchObject([{ custom_id: 'requestVerificationLink', label: 'Check roles' }]);
+        const next = request();
+        await buttons.get(actions[0].custom_id)!.execute(next.interaction as unknown as ButtonInteraction);
+        expect(next.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+        expect(next.response().description).toContain('<@&123>');
+        expect(UserModel.updateOne).not.toHaveBeenCalled();
+        const signIn = next.editReply.mock.calls[0][0].components[0].toJSON().components[1];
+        expect(signIn.label).toBe('Sign in with Waterloo');
+        const [id, action] = signIn.custom_id.split('|');
+        const repeated = request();
+        await buttons.get(id)!.execute(repeated.interaction as unknown as ButtonInteraction, action);
+        expect(repeated.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+        expect(repeated.send.mock.calls[0][0].embeds[0].toJSON().title).toBe('Refresh your Waterloo profile');
+        expect(roles.assignGuildRoles).toHaveBeenCalledTimes(2);
+        expect(UserModel.updateOne).toHaveBeenCalledTimes(1);
     });
 
     it('never issues or posts a personal URL without a private reply', async () => {

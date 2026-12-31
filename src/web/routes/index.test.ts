@@ -5,7 +5,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server-core';
 import { connect, connection } from 'mongoose';
 import type Client from '#src/Client';
 import UserModel from '#models/user.model';
-import { assignAllRoles } from '#services/roleAssignmentService';
+import { assignAllRoles, type ServerRoleUpdate } from '#services/roleAssignmentService';
 import { issueVerificationLink } from '#services/verificationLinks';
 import { startWebApp } from '../app';
 
@@ -29,8 +29,9 @@ const old = {
     refreshToken: 'old-token',
 };
 const graph = { userPrincipalName: 'new@uwaterloo.ca', department: 'CS', createdDateTime: '2023-06-02T00:00:00Z' };
-const success =
-    'Your Waterloo account is linked. You can return to Discord. Roles may take a moment to update. If a role is missing, run /verify in that server.';
+const success = 'You’re verified!';
+const guildId = '200000000000000002';
+const client = {} as Client;
 const syncResult = { changed: 1, unchanged: 0, blocked: 0, failed: 0, skipped: 0, noMatch: 0, affectedServers: [] };
 const sync = jest.mocked(assignAllRoles);
 const request = globalThis.fetch;
@@ -44,7 +45,7 @@ beforeAll(async () => {
     mongo = await MongoMemoryServer.create();
     await connect(mongo.getUri());
     await UserModel.init();
-    server = await startWebApp({} as Client, { port: 0, host: '127.0.0.1' });
+    server = await startWebApp(client, { port: 0, host: '127.0.0.1' });
     origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }, 60000);
 
@@ -57,7 +58,10 @@ afterAll(async () => {
 
 beforeEach(async () => {
     mockLogs.length = 0;
-    sync.mockReset().mockResolvedValue(syncResult);
+    sync.mockReset().mockImplementation((_client, _discordId, options) => {
+        options!.onResult!(guildId, { name: 'CS Club', roles: ['Student'] });
+        return Promise.resolve(syncResult);
+    });
     provider = jest.spyOn(globalThis, 'fetch').mockImplementation((url) => {
         const data = String(url).endsWith('/token') ? { access_token: 'test-access-token' } : graph;
         return Promise.resolve(Response.json(data));
@@ -88,15 +92,33 @@ function callback({ state }: { state: string }, query = 'code=test-code', method
     return request(`${origin}/authorize?${query}&state=${state}`, { redirect: 'manual', method });
 }
 
+async function receipt(response: Response) {
+    expect(response.status).toBe(303);
+    expect(response.headers.has('set-cookie')).toBe(false);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    const location = response.headers.get('location')!;
+    expect(location).toMatch(/^\/verified#[\w-]{43}$/);
+    await response.body?.cancel();
+    return location.split('#')[1];
+}
+
+function status(key: string) {
+    return request(origin + '/verified/status', { headers: { Authorization: `Bearer ${key}` } });
+}
+
+async function result(key: string) {
+    const response = await status(key);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(response.headers.has('set-cookie')).toBe(false);
+    return response.json() as Promise<{ status: string; title: string; server?: string; servers: unknown[] }>;
+}
+
 async function complete(session: { state: string }, query?: string) {
     const response = await callback(session, query);
     expect(response.headers.has('set-cookie')).toBe(false);
     if (response.status !== 303) return response.text();
-    expect(response.headers.get('location')).toBe('/verified');
-    await response.body?.cancel();
-    const page = await request(origin + '/verified');
-    expect(page.headers.has('set-cookie')).toBe(false);
-    return page.text();
+    return (await result(await receipt(response))).title;
 }
 
 function microsoftReturns(profile: object) {
@@ -249,17 +271,27 @@ it('allows a second open during the token exchange without cancelling the first 
     expect(sync).toHaveBeenCalledTimes(1);
 });
 
-it('refreshes the clean success page without repeating the exchange or role sync', async () => {
-    const response = await callback(await begin());
-    expect(response.status).toBe(303);
-    expect(response.headers.get('location')).toBe('/verified');
-    expect(response.headers.has('set-cookie')).toBe(false);
-    await response.body?.cancel();
+it('refreshes a private result without repeating sign-in or exposing it on the public page', async () => {
+    const session = await begin();
+    const key = await receipt(await callback(session));
+    expect(key).not.toBe(session.state);
+    expect(session.url).not.toContain(key);
     for (let i = 0; i < 2; i++) {
-        const page = await request(origin + '/verified');
+        const page = await request(origin + '/verified#' + key);
         expect(page.headers.has('set-cookie')).toBe(false);
-        expect(await page.text()).toBe(success);
+        expect(page.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+        const html = await page.text();
+        expect(html).toContain('/verify');
+        expect(html).toContain('Return to Discord');
+        expect(html).not.toContain(success);
+        expect(html).not.toContain(key);
+        expect(await result(key)).toMatchObject({ title: success, status: 'ready' });
     }
+    for (const other of [discordId, session.state, session.url.split('/').at(-1)!, 'x'.repeat(43)]) {
+        expect((await status(other)).status).toBe(404);
+    }
+    expect((await request(origin + '/verified/status')).status).toBe(404);
+    expect(mockLogs.join('')).not.toContain(key);
     expect(provider).toHaveBeenCalledTimes(2);
     expect(sync).toHaveBeenCalledTimes(1);
 });
@@ -420,7 +452,8 @@ it('clears absent optional attributes when linking another account', async () =>
 it('keeps a successful link even if Discord sync fails', async () => {
     sync.mockRejectedValue(new Error('unavailable'));
     microsoftReturns({ ...graph, givenName: 'New', surname: 'Student' });
-    expect(await complete(await begin())).toBe(success);
+    const key = await receipt(await callback(await begin()));
+    expect(await result(key)).toMatchObject({ status: 'notice', message: expect.stringContaining('/verify') });
     expect(await UserModel.findOne({ discordId }).lean()).toMatchObject({
         verified: true,
         uwid: 'new',
@@ -429,13 +462,131 @@ it('keeps a successful link even if Discord sync fails', async () => {
     });
 });
 
-it('answers as soon as the profile is saved, even while Discord is still syncing', async () => {
+it('times out a slow update without losing its eventual result and expires it after five minutes', async () => {
+    const session = await begin();
+    const now = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
     const pending = Promise.withResolvers<Awaited<ReturnType<typeof assignAllRoles>>>();
     sync.mockReturnValueOnce(pending.promise);
-    try {
-        expect(await complete(await begin())).toBe(success);
-        expect(sync).toHaveBeenCalledTimes(1);
-    } finally {
-        pending.resolve({ ...syncResult, failed: 1, affectedServers: ['MathSoc'] });
-    }
+    const key = await receipt(await callback(session));
+    expect((await result(key)).status).toBe('checking');
+    clock.mockReturnValue(now + 30_000);
+    expect(await result(key)).toMatchObject({ status: 'notice', message: expect.stringContaining('/verify') });
+    sync.mock.calls[0][2]!.onResult!(guildId, { name: 'CS Club', roles: ['Student'] });
+    pending.resolve(syncResult);
+    expect((await result(key)).status).toBe('ready');
+    clock.mockReturnValue(now + 5 * 60_000);
+    expect((await status(key)).status).toBe(404);
+    expect(sync).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the starting server visible while other checks finish, even if one fails', async () => {
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof assignAllRoles>>>();
+    sync.mockReturnValueOnce(pending.promise);
+    const key = await receipt(await callback(await begin(await issueVerificationLink(discordId, guildId))));
+    const options = sync.mock.calls[0][2]!;
+    expect(options.firstGuildId).toBe(guildId);
+    const report = options.onResult!;
+    report(guildId, { name: 'CS Club', roles: ['Student'] });
+    const ready = await result(key);
+    expect(ready).toMatchObject({ status: 'ready', title: success, server: 'CS Club', roles: ['Student'], checking: true, servers: [] });
+    report('missing', { error: 'not-a-member' });
+    report('unconfirmed', { error: 'lookup-failed' });
+    report('other', { name: 'MathSoc', error: 'update-failed' });
+    const partial = await result(key);
+    expect(partial).toMatchObject({
+        checking: true,
+        server: 'CS Club',
+        servers: [{ server: 'MathSoc', title: 'Couldn’t update your roles', message: expect.stringContaining('/verify') }],
+    });
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
+    expect(await result(key)).toEqual({ ...partial, checking: false, note: expect.stringContaining('taking longer') });
+    pending.reject(new Error('sensitive error from another server'));
+    expect(await result(key)).toEqual({ ...partial, checking: false, note: expect.stringContaining('couldn’t be checked') });
+    expect(mockLogs.join('')).not.toContain('sensitive error');
+    expect(sync).toHaveBeenCalledTimes(1);
+});
+
+async function signInWithResults(updates: ServerRoleUpdate[], startingGuild?: string) {
+    sync.mockImplementationOnce((_client, _discordId, options) => {
+        updates.forEach((update, index) => options!.onResult!(index === 0 ? guildId : `other-${index}`, update));
+        return Promise.resolve(syncResult);
+    });
+    const session = await begin(await issueVerificationLink(discordId, startingGuild));
+    return result(await receipt(await callback(session)));
+}
+
+it.each<[ServerRoleUpdate, string]>([
+    [{ error: 'partial-update', name: 'CS Club' }, 'Only some roles changed'],
+    [{ error: 'banned', name: 'CS Club' }, 'Roles are on hold'],
+    [{ error: 'lookup-failed' }, 'Couldn’t check your roles'],
+    [{ error: 'not-a-member' }, 'Join the server first'],
+    [{ error: 'disabled' }, 'Verification is off'],
+])('keeps the profile and reports the requested server outcome (%#)', async (outcome, title) => {
+    const view = await signInWithResults([outcome], guildId);
+    expect(view).toMatchObject({ status: 'notice', title });
+    expect(view.server).toBe(outcome.name);
+    expect(JSON.stringify(view)).not.toMatch(/@uwaterloo|100000000000000001|200000000000000002/);
+    expect(await UserModel.findOne({ discordId }).lean()).toMatchObject({ verified: true, uwid: 'new' });
+});
+
+it('does not substitute a different server’s success when the requesting server is missing', async () => {
+    const key = await receipt(await callback(await begin(await issueVerificationLink(discordId, 'missing'))));
+    expect(await result(key)).toMatchObject({ status: 'notice', message: expect.stringContaining('/verify') });
+});
+
+it('explains when no servers use verification', async () => {
+    const view = await signInWithResults([]);
+    expect(view).toMatchObject({ title: 'No servers to update', note: '', servers: [] });
+});
+
+it('keeps a successful DM result when membership in another server could not be confirmed', async () => {
+    const view = await signInWithResults([{ name: 'CS Club', roles: ['Student'] }, { error: 'lookup-failed' }]);
+    expect(view).toMatchObject({
+        title: success,
+        note: expect.stringContaining('couldn’t be checked'),
+        servers: [{ server: 'CS Club', roles: ['Student'] }],
+    });
+});
+
+it('offers a retry when no DM server lookup succeeds', async () => {
+    const view = await signInWithResults([{ error: 'lookup-failed' }]);
+    expect(view).toMatchObject({ title: 'Couldn’t check your roles', message: expect.stringContaining('/verify'), note: '', servers: [] });
+});
+
+it('distinguishes servers without a matching rule from failed role checks', async () => {
+    const view = await signInWithResults([
+        { name: 'CS Club', roles: ['Student'] },
+        { name: 'MathSoc', roles: [] },
+    ]);
+    expect(view).toMatchObject({
+        title: success,
+        servers: [
+            { server: 'CS Club', status: 'ready' },
+            { server: 'MathSoc', status: 'no-match', title: 'No matching roles' },
+        ],
+    });
+});
+
+it.each([undefined, guildId])('explains when no roles match after sign-in from %s', async (server) => {
+    const view = await signInWithResults([{ name: 'CS Club', roles: [] }], server);
+    expect(view).toMatchObject({ status: 'no-match', title: 'No matching roles', message: expect.stringContaining('admin') });
+});
+
+it('shows confirmed servers and roles when sign-in started in DMs', async () => {
+    const view = await signInWithResults([
+        { name: 'CS Club', roles: ['Student'] },
+        { name: 'Other server', error: 'banned' },
+        { error: 'lookup-failed' },
+    ]);
+    expect(view).toMatchObject({
+        fromDM: true,
+        status: 'notice',
+        note: expect.stringContaining('couldn’t be checked'),
+        checking: false,
+        servers: [
+            { server: 'CS Club', roles: ['Student'] },
+            { server: 'Other server', status: 'notice' },
+        ],
+    });
 });
