@@ -37,6 +37,7 @@ import { ReVerify } from './verification/reverify';
 import { Verify } from './verification/verify';
 import { VerifyAll } from './verification/verifyall';
 import { VerifyButton } from './verification/verifybutton';
+import { VerifyCheck } from './verification/verifycheck';
 import { VerifyOverride } from './verification/verifyoverride';
 import { VerifyRules } from './verification/verifyrules';
 import { VerifyStats } from './verification/verifystats';
@@ -66,6 +67,7 @@ export default [
     Verify,
     VerifyAll,
     VerifyButton,
+    VerifyCheck,
     VerifyOverride,
     VerifyRules,
     VerifyStats,

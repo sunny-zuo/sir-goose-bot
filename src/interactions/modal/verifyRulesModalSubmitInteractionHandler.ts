@@ -1,4 +1,5 @@
 import { VERIFICATION_ADMIN_PERMISSIONS } from '#util/constants';
+import { canManageVerification } from '#util/verificationAccess';
 import Client from '#src/Client';
 import { EmbedBuilder, MessageFlags, ModalSubmitInteraction } from 'discord.js';
 import { ModalSubmitInteractionHandler } from './modalInteractionHandler';
@@ -19,8 +20,7 @@ export class VerifyRulesModalSubmitInteractionHandler implements ModalSubmitInte
     }
 
     async execute(interaction: ModalSubmitInteraction): Promise<void> {
-        if (!interaction.inCachedGuild()) return;
-        if (!interaction.member.permissions.has(VERIFICATION_ADMIN_PERMISSIONS)) {
+        if (!canManageVerification(interaction)) {
             await interaction.reply({
                 content: 'You need Manage Server and Manage Roles for the whole server. No rules changed.',
                 flags: MessageFlags.Ephemeral,

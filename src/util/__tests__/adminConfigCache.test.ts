@@ -71,11 +71,11 @@ describe('AdminConfigCache', () => {
             expect(mockAdminConfigModel.findOne).toHaveBeenCalledTimes(1);
         });
 
-        it('does not assume an open rollout when loading the preview flag fails', async () => {
+        it('does not use a default value when the database read fails', async () => {
             mockAdminConfigModel.findOne.mockRejectedValueOnce(new Error('Database error'));
-            const flag = AdminConfigCache.FLAGS.VERIFY_OVERRIDE_PREVIEW;
-            await expect(AdminConfigCache.getConfig(flag, 'false')).rejects.toThrow('Database error');
-            expect(await AdminConfigCache.getConfig(flag, 'false')).toBe('false');
+            const key = 'testKey';
+            await expect(AdminConfigCache.getConfig(key, 'false')).rejects.toThrow('Database error');
+            expect(await AdminConfigCache.getConfig(key, 'false')).toBe('false');
         });
     });
 

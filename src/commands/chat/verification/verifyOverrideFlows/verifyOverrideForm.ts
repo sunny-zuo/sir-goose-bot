@@ -1,4 +1,5 @@
 import {
+    ButtonInteraction,
     ChatInputCommandInteraction,
     ComponentType,
     LabelBuilder,
@@ -34,7 +35,10 @@ function invalidOverrideFields({ department, entranceYear }: Partial<Profile>): 
     }
 }
 
-export async function openOverrideForm(interaction: ChatInputCommandInteraction | UserContextMenuCommandInteraction, draft: OverrideDraft) {
+export async function openOverrideForm(
+    interaction: ChatInputCommandInteraction | UserContextMenuCommandInteraction | ButtonInteraction,
+    draft: OverrideDraft
+) {
     // A modal must be the initial response. The preview gets its own private reply on submit.
     const error = (await overrideAccessError(interaction)) ?? invalidOverrideFields(draft.values);
     if (error) {

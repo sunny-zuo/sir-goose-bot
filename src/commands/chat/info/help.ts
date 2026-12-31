@@ -13,7 +13,7 @@ import { PRIVACY_POLICY_URL, VERIFICATION_GUIDE_URL } from '#util/constants';
 import { Category } from '#types/Command';
 import { ChatCommand } from '../ChatCommand';
 
-const VERIFICATION_COMMAND_NAMES = ['reverify', 'verify', 'verifyall', 'verifybutton', 'verifyoverride', 'verifyrules'];
+const VERIFICATION_COMMAND_NAMES = ['reverify', 'verify', 'verifyall', 'verifybutton', 'verifycheck', 'verifyoverride', 'verifyrules'];
 
 export class Help extends ChatCommand {
     private static readonly options: ApplicationCommandOption[] = [

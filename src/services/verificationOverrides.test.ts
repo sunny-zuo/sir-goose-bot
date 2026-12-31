@@ -2,7 +2,6 @@ import type { ChatInputCommandInteraction, CommandInteractionOptionResolver, Gui
 import { PermissionsBitField } from 'discord.js';
 import { VERIFICATION_ADMIN_PERMISSIONS } from '#util/constants';
 import { GuildConfigCache } from '#util/guildConfigCache';
-import { AdminConfigCache } from '#util/adminConfigCache';
 import { MongoMemoryServer } from 'mongodb-memory-server-core';
 import { connect, connection } from 'mongoose';
 import { GlobalOverride } from '#commands/chat/owner/globaloverride';
@@ -45,7 +44,6 @@ beforeEach(async () => {
         enableModlog: false,
         prefix: '$',
     });
-    jest.spyOn(AdminConfigCache, 'getConfig').mockResolvedValue('false');
 });
 afterEach(() => {
     jest.restoreAllMocks();

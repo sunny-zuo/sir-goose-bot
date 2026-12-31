@@ -182,12 +182,7 @@ describe('verification configuration and bulk confirmations', () => {
         expect(config?.verificationRules?.rules[0].roles[0].id).toBe('old');
     });
 
-    it.each([
-        { enabled: true, preview: false, allowed: '', visible: true },
-        { enabled: false, preview: false, allowed: '', visible: false },
-        { enabled: true, preview: true, allowed: 'other', visible: false },
-        { enabled: true, preview: true, allowed: guildId, visible: true },
-    ])('only advertises server overrides when available %j', async ({ enabled, preview, allowed, visible }) => {
+    it.each([true, false])('shows the override shortcut when verification is enabled (%s)', async (enabled) => {
         jest.spyOn(GuildConfigCache, 'fetchConfig').mockResolvedValue({
             guildId,
             enableVerification: enabled,
@@ -196,13 +191,12 @@ describe('verification configuration and bulk confirmations', () => {
             prefix: '$',
             verificationRules: previous,
         });
-        jest.spyOn(AdminConfigCache, 'getConfig').mockImplementation((key) =>
-            Promise.resolve(key === AdminConfigCache.FLAGS.VERIFY_OVERRIDE_PREVIEW ? String(preview) : allowed)
-        );
         const update = jest.fn();
         const message = { createMessageComponentCollector: () => ({ on: jest.fn() }) };
         await VerificationView.render({ guildId, update, message } as unknown as MessageComponentInteraction, () => true);
-        expect(update.mock.calls[0][0].embeds[0].toJSON().description.includes('/verifyoverride')).toBe(visible);
+        const { description } = update.mock.calls[0][0].embeds[0].toJSON();
+        expect(description.includes('/verifyoverride')).toBe(enabled);
+        expect(description.includes('/verifycheck')).toBe(enabled);
     });
 
     it.each([true, false])(
@@ -218,7 +212,9 @@ describe('verification configuration and bulk confirmations', () => {
             await changed!.save();
             const toggle = {
                 ...screen,
-                memberPermissions: { has: () => allowed },
+                inCachedGuild: () => true,
+                memberPermissions: { has: () => true },
+                member: { permissions: { has: () => allowed } },
                 customId: 'configVerificationDisable',
                 reply: jest.fn(),
             };

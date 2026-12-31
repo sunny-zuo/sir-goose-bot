@@ -137,19 +137,19 @@ export function calculateRolePlan({
     identity,
     rules,
     currentRoleIds,
-    mode,
+    unverifiedMode,
 }: {
     identity: Identity;
     rules: RoleRules;
     currentRoleIds: ReadonlySet<string>;
-    mode: 'individual' | 'bulk';
+    unverifiedMode: 'reconcile' | 'add-only';
 }): RolePlan {
     const selected = selectRoles(identity, rules);
     const desiredIds = new Set(selected.desired);
     const desired = [...desiredIds];
-    // Bulk runs cannot distinguish manual verification from stale access.
+    // Admin syncs cannot distinguish manual verification from stale access.
     // An explicit override revocation still uses the individual removal policy.
-    const addOnly = mode === 'bulk' && identity.kind === 'unverified';
+    const addOnly = unverifiedMode === 'add-only' && identity.kind === 'unverified';
     return {
         selection: selected.selection,
         desired,

@@ -33,12 +33,15 @@ const fieldLabels = {
     'unverified.roles': 'unverified role list',
 };
 
+export function invalidRuleDescription({ ruleIndex, field }: Extract<SyncProblem, { error: 'invalid-rules' }>): string {
+    const where = ruleIndex === undefined ? 'Verification settings' : `Rule #${ruleIndex + 1}`;
+    return `${where} — invalid ${fieldLabels[field]}.`;
+}
+
 export function describeProblem(problem: SyncProblem, limit = 5): string {
     switch (problem.error) {
-        case 'invalid-rules': {
-            const where = problem.ruleIndex === undefined ? 'Verification settings' : `Rule #${problem.ruleIndex + 1}`;
-            return `${where} — invalid ${fieldLabels[problem.field]}. Ask an admin to check ${inlineCode('/verifyrules')}.`;
-        }
+        case 'invalid-rules':
+            return `${invalidRuleDescription(problem)} Ask an admin to check ${inlineCode('/verifyrules')}.`;
         case 'unmanageable-roles': {
             const { missing, restricted } = problem;
             const lines: string[] = [];
@@ -87,7 +90,7 @@ export function overrideDetails(department: string | undefined, entranceYear: nu
     return `Department: ${inlineCode(department ?? 'Unchanged')}\nEntrance year: ${inlineCode(entranceYear?.toString() ?? 'Unchanged')}`;
 }
 
-export function overrideRoleChanges(guild: Guild, changes: { user?: User; preview: RolePreview }[], limit: number) {
+export function roleChangePreview(guild: Guild, changes: { user?: User; preview: RolePreview }[], limit: number) {
     const text = changes.map(({ user, preview }) => (user ? `${user} — ` : '') + describePlan(preview, roleMention)).join('\n');
     if (text.length <= limit) return { text };
 

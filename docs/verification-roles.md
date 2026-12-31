@@ -8,7 +8,7 @@ Sir Goose syncs on member join, verification, account updates and server overrid
 
 | Event | Member without a linked profile or complete override |
 | --- | --- |
-| `/verifyall` or either sync option after a rule import | Add missing unverified roles. Keep all existing roles, even during cleanup. |
+| **Sync roles** in `/verifycheck`, `/verifyall` or either sync option after a rule import | Add missing unverified roles. Keep all existing roles, even during cleanup. |
 | Member joins | Apply the configured unverified roles, if any. |
 | Last qualifying override is revoked and roles are synced | Remove verification roles they no longer qualify for and apply the configured unverified roles. |
 | Member requests a sign-in link | Leave their roles alone until sign-in succeeds. |
@@ -41,6 +41,15 @@ Only the **first matching verification rule** applies. Include every role you wa
 A member who moves from SE to CS keeps Verified, loses SE and SE 2028, and keeps unrelated roles such as Moderator. If you omit the catch-all rule, this member gets no verification roles. They still have a verified profile and do not receive Waiting.
 
 If an admin gave someone Verified by hand and they have no linked profile or complete override, `/verifyall` adds Waiting and leaves Verified in place.
+
+### Checking verification
+
+You need **Manage Server** and **Manage Roles** across the server. Only you can see the result. Running a check leaves roles and nicknames alone.
+
+- Run `/verifycheck` to check the rules and Sir Goose’s access to the roles. If you use nickname updates or the moderation log, the check also covers those permissions.
+- Run `/verifycheck member:@Sam` or choose **Apps → Check Verification** on Sam’s profile. You’ll see their verification status for this server, the first matching rule number, expected roles and any proposed changes. A blocked check explains what to fix. The reply omits Waterloo profile details.
+- **Sync roles** applies the listed changes to that member only, leaving their nickname alone. Sir Goose checks your permissions and the proposed changes again. If the preview is out of date or a role update fails, run `/verifycheck` again and select the same member.
+- **Create override** opens the [server override form](#managing-server-overrides) with the member selected. If a server override is active, choose **View override** to review it privately.
 
 ### Changing rules
 
@@ -80,7 +89,7 @@ Use the newest active override in each scope. A server override takes precedence
 
 ### Managing server overrides
 
-Use an override to correct a member’s department or entrance year for this server. You need **Manage Server** and **Manage Roles** across the server. A channel grant alone is insufficient. When verification and overrides are available, `/config` shows a shortcut hint.
+Every server with verification enabled can use overrides. Admins with **Manage Server** and **Manage Roles** across the server can change a member’s department or entrance year for this server. Their linked Waterloo profile and roles in other servers stay unchanged.
 
 1. Run `/verifyoverride create` or choose **Apps → Create Verification Override** from a member’s menu. Select up to ten members who should receive the same override.
 2. Choose a department, an entrance year or both. Leave a field blank to inherit it. To use a value outside the lists, supply `department` or `entranceyear` with the slash command. For example, `/verifyoverride create user:@Sam entranceyear:2017` preselects Sam and 2017 while keeping Sam’s departments.
@@ -101,7 +110,7 @@ The rule builder source lives in the [sir-goose-fe repository](https://github.co
 
 1. [Identity resolution](../src/verification/identity.ts) receives plain profile, import and override values. The special January through May 2020 migration maps Microsoft timestamps to 2019 in UTC. An explicit override or imported year of 2020 remains 2020.
 2. [Role planning](../src/verification/roles.ts) validates the whole configuration before selecting a rule. Comparisons ignore department case. A year condition uses the rule year or the legacy base year. Upper means an earlier entrance year and lower means a later one. Both are strict.
-3. The [guild adapter](../src/services/guildRoleRules.ts) checks Discord role availability and applies the temporary removal policy for two existing servers. The planner adds missing roles and removes managed roles outside the desired set. In bulk mode it never plans removals for unverified members. The same role can appear in multiple rules. No caller needs previous profile attributes or an assignment history.
+3. The [guild adapter](../src/services/guildRoleRules.ts) checks Discord role availability and applies the temporary removal policy for two existing servers. The planner adds missing roles and removes managed roles outside the desired set. Bulk sync and the single-member sync in `/verifycheck` only add missing roles for unverified members. The same role can appear in multiple rules. No caller needs previous profile attributes or an assignment history.
 4. [The Discord adapter](../src/services/roleAssignmentService.ts) checks eligibility to run, prepares the same plan for previews and writes, and applies one role ID at a time. Removal precedes addition. A later Discord failure can leave a partial update. Recompute from the current member state on retry. Nickname or logging failures do not undo role changes.
 5. The bot queues overlapping role writes for one server member. [Override storage](../src/services/verificationOverrides.ts) checks for active overrides when an admin confirms and rejects overlapping creates for the same person and scope. Both guards operate within one bot process. Multiple writers would need coordination across processes.
 
@@ -116,12 +125,11 @@ Run `npm test -- --runInBand` and `npm run typecheck`. The domain tests use plai
 - Forward the Authorization header on `/verified/status` without logging it. The callback and status requests use the same bot process. A restart discards display results. Members can still use `/verify`.
 - Test an existing button, `/verify` and `/reverify` on desktop and mobile with DMs open and closed. Check that the role list appears after sign-in and that retrying a failed role update needs no second sign-in. Existing server panels and command definitions need no changes.
 
-#### Server override rollout for the bot owner
+#### Verification checks and server overrides
 
-1. Check `/adminconfig view` in the admin server. A missing `verify-override-preview` flag or the value `false` allows all verification-enabled servers. For a limited rollout, set `verify-override-guilds` to comma-separated test server IDs and set `verify-override-preview` to `true`. Keep the allowlist for rollback.
-2. Use `/deploy global` to refresh Discord’s command definitions so the `user` option on `/verifyoverride create` is optional. Previously registered commands still work with a member supplied. Server admins have no setup to repeat.
-3. In a test server, try the member menu and slash command on desktop and mobile. Check **Edit**, cancellation, a partial override, a multi-member preview, deletion, and a moderator losing **Manage Roles** before confirmation. Verify the same member’s roles in another server stay unchanged. Check that only the bot owner can use `/globaloverride`.
-4. After those checks, run `/adminconfig set key:verify-override-preview value:false`. Confirm the hint appears in `/config` on a verification-enabled server outside the allowlist. Restore `true` to restrict access again. This keeps existing overrides and assigned roles in place.
+- After deploying the bot, the owner runs `/deploy global` to register `/verifycheck` and **Check Verification**. Existing servers need no setup. The previous `verify-override-preview` and `verify-override-guilds` settings have no effect. Existing overrides remain in place.
+- In a test server, try the slash commands and member menus. Check the rule number, cancellation, a changed preview and a moderator losing **Manage Roles** before confirmation. Confirm a sync affects only the selected member in that server.
+- Open **Create override** from a check. Try a partial override, a multi-member preview, **Edit** and deletion. Check that only the bot owner can use `/globaloverride`.
 
 #### Unverified roles
 

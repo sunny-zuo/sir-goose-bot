@@ -16,10 +16,10 @@ const config: VerificationRules = {
     unverified: { roles: [role('waiting')] },
 };
 
-function plan(identity: Identity, current: readonly string[] = [], input = config, mode: 'individual' | 'bulk' = 'individual') {
+function plan(identity: Identity, current: readonly string[] = [], input = config, unverifiedMode: 'reconcile' | 'add-only' = 'reconcile') {
     const rules = prepareRules(input);
     if (!rules.success) throw new Error(rules.error);
-    return calculateRolePlan({ identity, rules: rules.value, currentRoleIds: new Set(current), mode });
+    return calculateRolePlan({ identity, rules: rules.value, currentRoleIds: new Set(current), unverifiedMode });
 }
 
 it('keeps usable role references for repairs without accepting an invalid ruleset for assignment', () => {
@@ -125,10 +125,10 @@ describe('rule selection', () => {
 });
 
 describe('role reconciliation', () => {
-    it('only adds missing unverified roles in bulk, even for a member with a manually assigned verified role', () => {
+    it('only adds missing unverified roles during admin sync, even for a member with a manually assigned verified role', () => {
         const input = { ...config, unverified: { roles: [role('shared'), role('waiting')] } };
         const current = ['verified', 'se', 'shared', 'moderator'];
-        expect(plan(unverified, current, input, 'bulk')).toEqual({
+        expect(plan(unverified, current, input, 'add-only')).toEqual({
             selection: { kind: 'unverified' },
             desired: ['shared', 'waiting'],
             add: ['waiting'],
@@ -137,10 +137,10 @@ describe('role reconciliation', () => {
         expect(plan(unverified, current, input).remove).toEqual(['verified', 'se']);
     });
 
-    it('still removes stale roles from verified members during bulk sync, including when no rule matches', () => {
+    it('still removes stale roles from verified members during admin sync, including when no rule matches', () => {
         const current = ['waiting', 'verified', 'cs', 'manual'];
         for (const identity of [se, { ...se, departments: ['Arts'] }]) {
-            expect(plan(identity, current, config, 'bulk')).toEqual(plan(identity, current));
+            expect(plan(identity, current, config, 'add-only')).toEqual(plan(identity, current));
         }
     });
 
