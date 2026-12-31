@@ -9,6 +9,7 @@ import {
 } from 'discord.js';
 import Client from '#src/Client';
 import { ChatCommand } from '../ChatCommand';
+import { VERIFICATION_APP_KEY, verificationModeStatus } from '#services/verificationSettings';
 import { AdminConfigCache } from '#util/adminConfigCache';
 import { logger } from '#util/logger';
 
@@ -76,19 +77,29 @@ export class AdminConfig extends ChatCommand {
         interaction: ChatInputCommandInteraction,
         args: Omit<CommandInteractionOptionResolver, 'getMessage' | 'getFocused'>
     ): Promise<void> {
-        await interaction.deferReply();
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
         const subcommand = args.getSubcommand();
         try {
+            // Deleting the setting restores the Waterloo app for everyone.
+            const signIn =
+                args.getString('key') === VERIFICATION_APP_KEY
+                    ? verificationModeStatus(subcommand === 'delete' ? 'primary' : args.getString('value', true))
+                    : null;
+            if (signIn?.error) {
+                await interaction.editReply(`Sign-in hasn’t changed. ${signIn.error}`);
+                return;
+            }
+
             switch (subcommand) {
                 case 'view':
                     await this.handleView(interaction);
                     break;
                 case 'set':
-                    await this.handleSet(interaction, args);
+                    await this.handleSet(interaction, args, signIn?.description);
                     break;
                 case 'delete':
-                    await this.handleDelete(interaction, args);
+                    await this.handleDelete(interaction, args, signIn?.description);
                     break;
                 default:
                     await interaction.editReply({ content: 'Unknown subcommand.' });
@@ -142,7 +153,8 @@ export class AdminConfig extends ChatCommand {
 
     private async handleSet(
         interaction: ChatInputCommandInteraction,
-        args: Omit<CommandInteractionOptionResolver, 'getMessage' | 'getFocused'>
+        args: Omit<CommandInteractionOptionResolver, 'getMessage' | 'getFocused'>,
+        description?: string
     ): Promise<void> {
         const key = args.getString('key', true);
         const value = args.getString('value', true);
@@ -191,6 +203,7 @@ export class AdminConfig extends ChatCommand {
                 { name: 'Action', value: isUpdate ? 'Updated' : 'Created', inline: true }
             );
 
+        if (description) embed.setDescription(description);
         if (comment) {
             embed.addFields({ name: 'Comment', value: comment, inline: false });
         }
@@ -203,7 +216,8 @@ export class AdminConfig extends ChatCommand {
 
     private async handleDelete(
         interaction: ChatInputCommandInteraction,
-        args: Omit<CommandInteractionOptionResolver, 'getMessage' | 'getFocused'>
+        args: Omit<CommandInteractionOptionResolver, 'getMessage' | 'getFocused'>,
+        description?: string
     ): Promise<void> {
         const key = args.getString('key', true);
 
@@ -228,6 +242,7 @@ export class AdminConfig extends ChatCommand {
 
         const embed = new EmbedBuilder()
             .setTitle('Configuration Deleted')
+            .setDescription(description ?? null)
             .setColor('DarkRed')
             .setTimestamp()
             .addFields(

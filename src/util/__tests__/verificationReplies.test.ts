@@ -14,6 +14,7 @@ import { sendVerificationReplies } from '#util/verification';
 import UserModel from '#models/user.model';
 
 jest.mock('#util/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
+jest.mock('#util/adminConfigCache', () => ({ AdminConfigCache: { getConfig: jest.fn().mockResolvedValue('primary') } }));
 jest.mock('#util/guildConfigCache', () => ({
     GuildConfigCache: { fetchConfig: jest.fn().mockResolvedValue({ enableVerification: true }) },
 }));

@@ -1,4 +1,5 @@
 import Client from '#src/Client';
+import { verificationMode, verificationModeStatus } from '#services/verificationSettings';
 import { AdminConfigCache } from '#util/adminConfigCache';
 import { logger } from '#util/logger';
 import { Gauge } from '@prometheus-io/client';
@@ -35,8 +36,10 @@ export class ReadyEventHandler {
         }
 
         Promise.all([AdminConfigCache.reloadCache(), GuildConfigCache.reloadCache()])
-            .then(() => {
+            .then(async () => {
                 logger.info({ event: { name: this.eventName } }, 'Admin and guild config caches loaded');
+                const { error } = verificationModeStatus(await verificationMode());
+                if (error) logger.warn(`Verification sign-in is misconfigured. ${error}`);
             })
             .catch((err) => {
                 logger.error({ event: { name: this.eventName }, err }, 'Error loading admin and guild config caches');

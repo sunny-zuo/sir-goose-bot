@@ -44,10 +44,7 @@ export async function microsoftProfile(
         discordId: attempt.discordId,
         verified: true,
         verifiedAt: new Date(),
-        uwid:
-            typeof userPrincipalName === 'string' && /^[^@\s]+@[^@\s]+$/.test(userPrincipalName)
-                ? userPrincipalName.replace(/@uwaterloo\.ca$/i, '')
-                : undefined,
+        uwid: typeof userPrincipalName === 'string' ? /^([^@\s]+)@uwaterloo\.ca$/i.exec(userPrincipalName)?.[1] : undefined,
         department: typeof department === 'string' ? department.trim() : undefined,
         o365CreatedDate: typeof createdDateTime === 'string' ? new Date(createdDateTime) : undefined,
     };
@@ -55,6 +52,9 @@ export async function microsoftProfile(
 
     if (typeof givenName === 'string' && givenName.trim()) profile.givenName = givenName;
     if (typeof surname === 'string' && surname.trim()) profile.surname = surname;
-    if (typeof refresh_token === 'string' && refresh_token.trim()) profile.refreshToken = refresh_token;
+    if (typeof refresh_token === 'string' && refresh_token.trim()) {
+        profile.refreshToken = refresh_token;
+        profile.refreshTokenClientId = settings.params.client_id;
+    }
     return profile;
 }

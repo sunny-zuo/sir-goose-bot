@@ -1,6 +1,6 @@
 import express from 'express';
 import { claimSignIn, saveVerifiedProfile, startSignIn } from '#services/verificationLinks';
-import { verificationSettings } from '#services/verificationSettings';
+import { settingsForAttempt } from '#services/verificationSettings';
 import { microsoftProfile, microsoftSignInUrl } from '../microsoft';
 import { verificationPage } from '../verificationPage';
 import { readResult, startRoleCheck } from '../verificationResults';
@@ -19,18 +19,14 @@ router.use((_req, res, next) => {
 router.head(['/verify/:link', '/authorize'], (_req, res) => res.sendStatus(204));
 
 router.get('/verify/:link', async (req, res) => {
-    const settings = verificationSettings();
-    if (!settings) return res.status(503).send(verificationPage('configuration'));
-
     const attempt = await startSignIn(req.params.link);
     if (!attempt) return res.send(verificationPage('invalidLink'));
-    res.redirect(microsoftSignInUrl(settings, attempt));
+    if (attempt.kind === 'configuration') return res.status(503).send(verificationPage('configuration'));
+    res.redirect(microsoftSignInUrl(attempt.settings, attempt));
 });
 
 router.get('/authorize', async (req, res) => {
     const { code, state, error } = req.query;
-    const settings = verificationSettings();
-    if (!settings) return res.status(503).send(verificationPage('configuration'));
     if (typeof state !== 'string') return res.send(verificationPage('invalidLink'));
 
     const attempt = await claimSignIn(state);
@@ -46,6 +42,8 @@ router.get('/authorize', async (req, res) => {
         return res.send(verificationPage('interrupted'));
     }
 
+    const settings = settingsForAttempt(attempt.clientId);
+    if (!settings) return res.status(503).send(verificationPage('configuration'));
     const profile = await microsoftProfile(settings, code, attempt);
     if (!profile) return res.send(verificationPage('incomplete'));
     if (!(await saveVerifiedProfile(attempt.linkHash, profile))) return res.send(verificationPage('invalidLink'));
