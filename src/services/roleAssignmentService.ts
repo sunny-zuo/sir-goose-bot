@@ -252,7 +252,8 @@ export function assignmentStatus(result: AssignmentResult) {
 
 // Only expose data the member can see. Moderation IDs and the raw assignment
 // result stay here, even when a caller wants live updates.
-export type ServerRoleUpdate = { name: string; roles: string[] } | { name?: string; error: SyncProblem['error'] };
+export type ServerRoleUpdate =
+    { name: string; roles: string[] } | { name: string; noMatch: true } | { name?: string; error: SyncProblem['error'] };
 
 type SyncOptions = {
     firstGuildId?: Snowflake;
@@ -269,17 +270,19 @@ export async function assignAllRoles(client: Client, userId: Snowflake, { firstG
         const result = await assignGuildRoles(guild, userId);
         const status = assignmentStatus(result);
         summary[status]++;
-        if (result.success) {
-            if (result.value.selection.kind === 'no-match') summary.noMatch++;
-            onResult?.(guildId, {
-                name: guild.name,
-                roles: result.value.desired.map((id) => guild.roles.cache.get(id)?.name ?? 'Unknown role'),
-            });
-        } else {
+        if (!result.success) {
             // Discord may have failed before confirming membership.
             const confirmed = status !== 'skipped' && result.error !== 'lookup-failed';
             if (confirmed) affectedServers.push(guild.name);
             onResult?.(guildId, { name: confirmed ? guild.name : undefined, error: result.error });
+        } else if (result.value.selection.kind === 'no-match') {
+            summary.noMatch++;
+            onResult?.(guildId, { name: guild.name, noMatch: true });
+        } else {
+            onResult?.(guildId, {
+                name: guild.name,
+                roles: result.value.desired.map((id) => guild.roles.cache.get(id)?.name ?? 'Unknown role'),
+            });
         }
     }
 

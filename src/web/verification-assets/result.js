@@ -30,8 +30,8 @@ function showServer({ server, status, roles, title, message }) {
         servers.prepend(row);
         return;
     }
-    if (status === 'no-match') append(row, 'p', title);
-    else showRoles(append(row, 'ul'), roles);
+    if (roles?.length) showRoles(append(row, 'ul'), roles);
+    else append(row, 'p', title);
     servers.append(row);
 }
 

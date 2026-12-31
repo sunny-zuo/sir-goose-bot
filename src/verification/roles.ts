@@ -20,7 +20,8 @@ export type RoleRules = {
 };
 
 export type RolePlan = {
-    readonly selection: { kind: 'matched'; ruleIndex: number } | { kind: 'no-match' } | { kind: 'unverified' };
+    readonly selection:
+        { kind: 'matched'; ruleIndex: number } | { kind: 'no-match' } | { kind: 'no-verified-rules' } | { kind: 'unverified' };
     readonly desired: readonly string[];
     readonly add: readonly string[];
     readonly remove: readonly string[];
@@ -122,6 +123,7 @@ function selectRoles(identity: Identity, rules: RoleRules): Pick<RolePlan, 'sele
     if (identity.kind === 'unverified') {
         return { selection: { kind: 'unverified' }, desired: rules.unverifiedRoleIds };
     }
+    if (!rules.rules.length) return { selection: { kind: 'no-verified-rules' }, desired: [] };
 
     const departments = identity.departments.map((department) => department.toLowerCase());
     const ruleIndex = rules.rules.findIndex(
