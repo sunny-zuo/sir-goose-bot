@@ -96,8 +96,19 @@
       </div>
       <fieldset id="conditions">
         <legend class="sr-only">Rule conditions</legend>
-        <label for="dept">Department</label>
-        <button type="button" class="pick" id="dept" aria-haspopup="dialog">Any department</button>
+        <div class="match-row">
+          <span id="dept-label">Department</span>
+          <div id="match" role="radiogroup" aria-labelledby="dept-label">
+            <label><input type="radio" name="match" value="exact" checked><span>Is</span></label>
+            <label><input type="radio" name="match" value="begins"><span>Starts with</span></label>
+            <label><input type="radio" name="match" value="contains"><span>Contains</span></label>
+          </div>
+        </div>
+        <button type="button" class="pick" id="dept" popovertarget="picker" aria-labelledby="dept-label dept">Any department</button>
+        <div id="text-match" hidden>
+          <input id="text-value" aria-label="Department value" autocomplete="off" spellcheck="false" required>
+          <button type="button" id="prefixes" class="button" popovertarget="picker">Choose prefix</button>
+        </div>
         <div class="pair">
           <label>Start year<select id="year-match">
             <option value="all">Any year</option>
@@ -137,7 +148,7 @@
       <button data-close aria-label="Close"><svg aria-hidden="true"><use href="assets/icons.svg#x"></use></svg></button>
     </div>
     <label for="test-dept">Department</label>
-    <button type="button" id="test-dept" class="pick" aria-haspopup="dialog" autofocus></button>
+    <button type="button" id="test-dept" class="pick" popovertarget="picker" autofocus></button>
     <label>Start year<input id="test-year" type="number" value="2025" placeholder="2025" inputmode="numeric"></label>
     <div id="result" role="status">
       <strong id="outcome"></strong>
@@ -205,30 +216,9 @@
     <p id="prompt-status" role="status"></p>
   </dialog>
 
-  <dialog id="picker" aria-labelledby="picker-title">
-    <div class="dialog-title">
-      <h2 id="picker-title">Choose a department</h2>
-      <button data-close aria-label="Close"><svg aria-hidden="true"><use href="assets/icons.svg#x"></use></svg></button>
-    </div>
-    <div id="department-list">
-      <input type="search" id="search" aria-label="Search departments" placeholder="Search programs or codes" autocomplete="off" autofocus>
-      <div id="choices"></div>
-      <button type="button" class="link" id="manual">Match text</button>
-    </div>
-    <form id="text-match" hidden>
-      <div class="pair">
-        <label id="match-label">Department<select id="match">
-          <option value="exact">Is exactly</option>
-          <option value="begins">Starts with</option>
-          <option value="contains">Contains</option>
-        </select></label>
-        <input id="text-value" aria-label="Department value" autocomplete="off" required>
-      </div>
-      <div class="actions">
-        <button type="button" id="browse" class="link">Choose from list</button>
-        <button class="button primary">Use value</button>
-      </div>
-    </form>
-  </dialog>
+  <div id="picker" popover="auto" role="group" aria-label="Department options">
+    <input id="search" aria-label="Search departments" placeholder="Search programs or codes" autocomplete="off" spellcheck="false" autofocus>
+    <div id="choices"></div>
+  </div>
 </body>
 </html>

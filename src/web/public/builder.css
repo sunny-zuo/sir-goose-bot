@@ -154,9 +154,21 @@ textarea { font: 13px/1.6 Consolas, monospace; resize: vertical; background: #fa
 .pair label { flex: 1 0 38%; }
 .pair input { flex: 1 1 62%; }
 .role-entry .button { min-height: 41px; }
-#conditions, .pick { margin-bottom: 16px; }
+#conditions, .pick, #text-match { margin-bottom: 16px; }
+.match-row, #match, #text-match { display: flex; align-items: center; }
+.match-row { flex-wrap: wrap; justify-content: space-between; gap: 6px; font-weight: 560; }
+#match { gap: 2px; border-radius: 7px; padding: 3px; background: #f1f3f7; }
+#match label { flex: 1 0 auto; cursor: pointer; }
+#match input { position: absolute; width: 1px; min-height: 0; height: 1px; clip-path: inset(50%); margin: 0; padding: 0; }
+#match span { display: block; min-width: 48px; padding: 5px 12px; border-radius: 5px; text-align: center; font-size: 13px; color: var(--muted); }
+#match label:hover span { color: var(--hover); }
+#match input:checked + span { color: var(--hover); background: white; box-shadow: 0 1px 3px #11182726; }
+#match input:focus-visible + span { outline: 2px solid var(--indigo); }
+#text-match { margin-top: 6px; gap: 8px; }
+#text-value { margin-top: 0; }
+#prefixes { min-height: 41px; }
 .pick {
-  display: flex; width: 100%; min-height: 41px; margin-top: 6px; padding: 9px 14px 9px 11px; border: 1px solid #cdd3dc;
+  display: flex; width: 100%; min-height: 41px; line-height: 1.5; margin-top: 6px; padding: 9px 14px 9px 11px; border: 1px solid #cdd3dc;
   justify-content: space-between; text-align: left; font-weight: 400; overflow-wrap: anywhere;
 }
 .pick::after {
@@ -164,15 +176,17 @@ textarea { font: 13px/1.6 Consolas, monospace; resize: vertical; background: #fa
   transform: translateY(-2px) rotate(45deg);
 }
 .pick:hover { border-color: #9ba6bf; }
-body:has(#picker[open]) :is(#editor, #test-dialog) { visibility: hidden; }
-body:has(#picker[open]) :is(#editor, #test-dialog)::backdrop { background: transparent; }
-#choices {
-  height: clamp(115px, 100dvh - 265px, 380px); overflow-y: auto; overscroll-behavior: contain;
-  margin: 12px -5px 0; padding: 2px 5px; border-bottom: 1px solid var(--line);
+dialog:has(#picker:popover-open) :is(.pick, #prefixes):not([hidden]) { border-color: var(--indigo); }
+#picker {
+  position: fixed; inset: auto; margin: 0; padding: 6px; border: 1px solid #cdd3dc;
+  background: white; color: var(--ink); border-radius: 9px; box-shadow: 0 10px 28px #11182724, 0 2px 5px #1118270d;
 }
+#picker:popover-open { display: flex; flex-direction: column; gap: 6px; }
+#search { flex: none; margin: 0; }
+#choices { max-height: 300px; overflow-y: auto; overscroll-behavior: contain; }
 #choices button {
   position: relative; display: block; width: 100%; padding: 10px 38px 10px 11px;
-  text-align: left; min-height: 42px; font-weight: 540;
+  text-align: left; min-height: 42px; font-weight: 540; overflow-wrap: anywhere;
 }
 #choices button:hover, #choices button:focus-visible { background: #f4f5fa; }
 #choices button:focus-visible { outline-offset: -2px; }
@@ -182,10 +196,7 @@ body:has(#picker[open]) :is(#editor, #test-dialog)::backdrop { background: trans
   border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg);
 }
 #choices small { display: block; margin-top: 2px; font-size: 13px; font-weight: 400; color: var(--muted); }
-#choices h3, #choices p { margin: 10px 11px; }
-#choices h3 { font-size: 13px; color: var(--muted); }
-#manual { margin: 9px 0 -7px; }
-#browse { margin-right: auto; }
+#choices h3 { margin: 10px 11px; font-size: 13px; color: var(--muted); }
 #edit-roles:not(:empty), #test-roles:not(:empty) { margin-top: 12px; }
 #edit-roles .role { padding-right: 4px; }
 #test-dialog label + label, #confirm-note, .file-row { margin-top: 15px; }
@@ -249,6 +260,10 @@ body:has(#picker[open]) :is(#editor, #test-dialog)::backdrop { background: trans
   .page-title .actions { display: grid; grid-template-columns: 1fr 1fr 1.2fr; gap: 7px; }
   .page-title .button { padding-inline: 6px; white-space: nowrap; gap: 6px; min-height: 42px; }
   #empty { min-height: 97px; padding: 10px; }
+  #match { width: 100%; }
+  #match span { padding: 7px 5px; }
+  #prefixes, .pick { min-height: 44px; }
+  #prefixes { padding-inline: 10px; }
   .pair { flex-wrap: wrap; gap: 2px; }
   .pair input, .pair label { flex-basis: 100%; }
   dialog { padding: 21px 18px; }

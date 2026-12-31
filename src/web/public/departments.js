@@ -20,6 +20,17 @@ export const departments = [
     { code: 'VPA/Software Engineering', name: 'Software Engineering', aliases: 'SE' },
     { code: 'ENG/Systems Design', name: 'Systems Design Engineering', aliases: 'SYDE' },
 ];
+// These are shortcuts for matching the start of a code, not additional department values.
+export const prefixes = [
+    { code: 'ART/', name: 'Arts (including AFM)' },
+    { code: 'ENG/', name: 'Engineering', except: 'Software Engineering' },
+    { code: 'ENV/', name: 'Environment' },
+    { code: 'HLTH/', name: 'Health' },
+    { code: 'MAT/', name: 'Mathematics (including Computer Science)' },
+    { code: 'SCI/', name: 'Science (including Pharmacy and Optometry)' },
+    { code: 'VPA/', name: 'Software Engineering' },
+    { code: 'CUSTOM/', name: 'Custom imports' },
+];
 // These are historical roster tags, separate from Waterloo profile departments.
 const tags = ['BME 26', 'BME 27', 'CivE 26', 'MECH 26', 'MECH 27', 'SE', 'TRON 26', 'TRON 27'];
 export const customImports = tags.map((tag) => ({ code: `CUSTOM/${tag}`, name: tag }));

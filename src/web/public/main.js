@@ -1,6 +1,6 @@
 import { canExport, example, firstMatch, matchesEveryone, moveRule } from "./rules.js";
 import { openEditor } from "./editor.js";
-import { describeDepartment, openPicker } from "./picker.js";
+import { describeDepartment, preparePicker } from "./picker.js";
 import { enableReorder } from "./reorder.js";
 import { copyPrompt, openExport, openImport } from "./transfer.js";
 import { confirmRemoval, get, renderRoles } from "./ui.js";
@@ -103,7 +103,7 @@ get('clear').onclick = () => {
     confirmRemoval('Clear verified rules?', 'Unverified roles will stay in the draft.', () => render({ ...draft, rules: [] }));
 };
 enableReorder(list, move);
-testDepartment.onclick = () => openPicker('test', sample, (choice) => {
+testDepartment.onclick = () => preparePicker(testDepartment, 'test', sample, (choice) => {
     sample = { match: 'exact', department: choice.department };
     testDepartment.textContent = describeDepartment(sample);
     preview();
@@ -113,5 +113,5 @@ get('test').onclick = () => {
     preview();
     testDialog.showModal();
 };
-testDialog.oninput = preview;
+get('test-year').oninput = preview;
 render(draft);

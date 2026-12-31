@@ -43,7 +43,7 @@ A member who moves from SE to CS keeps Verified, loses SE and SE 2028, and keeps
 ### Changing rules
 
 1. Open `/verifyrules` or **View Rules** in `/config`. Import the complete JSON into the [rule builder](https://sebot.sunnyzuo.com/). Use unique Discord role names. Sir Goose tracks the roles by ID after import.
-2. Search by program, department or abbreviation. Some programs share a department. **Match text** also supports custom values, prefixes and partial matches. Order the rules with the handles or arrow buttons. Use **Test rules** to check a department and start year.
+2. Find a department by program, abbreviation or code. **Starts with** lets you choose or type a prefix. For example, `ENG/` covers Engineering except Software Engineering, which uses `VPA/Software Engineering`. **Contains** looks for text anywhere in the department code. Drag rules or use the arrow buttons to put specific rules first. Check a department and start year with **Test rules**.
 3. Set **Unverified roles** for people who join before verifying. You can use them without any verified rules. When someone verifies, Sir Goose removes these roles unless their first matching rule also grants them. Unrelated roles stay untouched.
 4. Export and paste the JSON in `/verifyrules` → **Update Rules**. This replaces all rules, including unverified roles. Both a missing `unverified` section and `"unverified":{"roles":[]}` clear that list. Include at least one verified rule or unverified role. The bot preserves nickname settings.
 

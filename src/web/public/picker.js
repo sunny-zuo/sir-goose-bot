@@ -1,8 +1,11 @@
-import { customImports, departmentName, departments, searchDepartments } from "./departments.js";
+import { customImports, departmentName, departments, prefixes, searchDepartments } from "./departments.js";
 import { get } from "./ui.js";
 export const anyDepartment = { match: 'anything', department: 'any' };
-function lookup(value) {
-    return departments.find(({ code }) => code.toLowerCase() === value.toLowerCase());
+function lookup(value, entries = departments) {
+    return entries.find(({ code }) => code.toLowerCase() === value.toLowerCase());
+}
+function isKnownCode(value) {
+    return Boolean(lookup(value) || lookup(value, customImports));
 }
 export function describeDepartment({ match, department }) {
     switch (match) {
@@ -23,15 +26,50 @@ export function describeDepartment({ match, department }) {
 const picker = get('picker');
 const search = get('search');
 const choices = get('choices');
-const form = get('text-match');
-const match = get('match');
-const value = get('text-value');
-export function openPicker(mode, current, onSelect) {
-    const testing = mode === 'test';
-    function select(next) {
-        picker.close();
-        onSelect(next);
-    }
+// The popover floats over the form, including when a short screen makes the dialog scroll.
+function position(anchor) {
+    const { left, top, bottom, width } = anchor.getBoundingClientRect();
+    const viewport = window.visualViewport;
+    const above = top - (viewport?.offsetTop ?? 0);
+    const below = (viewport?.height ?? window.innerHeight) - above - (bottom - top);
+    const flip = below < 280 && above > below;
+    picker.style.left = `${left}px`;
+    picker.style.width = `${width}px`;
+    picker.style.top = flip ? 'auto' : `${bottom + 5}px`;
+    picker.style.bottom = flip ? `${window.innerHeight - top + 5}px` : 'auto';
+    picker.style.maxHeight = `${Math.max(0, (flip ? above : below) - 16)}px`;
+}
+function anchorPicker(trigger, prefix) {
+    const dialog = trigger.closest('dialog');
+    dialog.append(picker);
+    const anchor = prefix ? trigger.parentElement : trigger;
+    const reposition = () => position(anchor);
+    picker.onbeforetoggle = ({ newState }) => {
+        if (newState === 'open') {
+            reposition();
+            window.visualViewport?.addEventListener('resize', reposition);
+            dialog.onscroll = reposition;
+        }
+        else {
+            window.visualViewport?.removeEventListener('resize', reposition);
+            dialog.onscroll = null;
+        }
+    };
+    picker.ontoggle = ({ newState }) => {
+        if (newState !== 'open')
+            return;
+        const selected = choices.querySelector('[aria-pressed="true"]');
+        if (prefix)
+            (selected ?? choices.querySelector('button'))?.focus();
+        else
+            selected?.scrollIntoView({ block: 'nearest' });
+    };
+}
+export function preparePicker(trigger, mode, current, onSelect) {
+    if (picker.matches(':popover-open'))
+        return;
+    const prefix = mode === 'prefix';
+    anchorPicker(trigger, prefix);
     function option(next, label, detail) {
         const button = document.createElement('button');
         button.type = 'button';
@@ -42,7 +80,11 @@ export function openPicker(mode, current, onSelect) {
             button.append(code);
         }
         button.ariaPressed = String(current.match === next.match && current.department.toLowerCase() === next.department.toLowerCase());
-        button.onclick = () => select(next);
+        button.onclick = () => {
+            picker.hidePopover();
+            trigger.focus();
+            onSelect(next);
+        };
         choices.append(button);
     }
     function group(results, heading) {
@@ -52,46 +94,53 @@ export function openPicker(mode, current, onSelect) {
             choices.append(title);
         }
         for (const entry of results) {
-            option({ match: 'exact', department: entry.code }, departmentName(entry), entry.code);
+            option({ match: prefix ? 'begins' : 'exact', department: entry.code }, departmentName(entry), entry.code);
         }
     }
     let selectFirst = false;
     function filter() {
-        const programs = searchDepartments(departments, search.value);
-        const custom = searchDepartments(customImports, search.value);
-        const firstGroup = programs.results.length ? programs : custom;
-        selectFirst = Boolean(firstGroup.exact) || programs.results.length + custom.results.length === 1;
         choices.replaceChildren();
-        if (!testing && !search.value.trim())
+        choices.scrollTop = 0;
+        if (prefix) {
+            group(prefixes);
+            return;
+        }
+        const query = search.value.trim();
+        const programs = searchDepartments(departments, query);
+        const custom = searchDepartments(customImports, query);
+        const firstGroup = programs.results.length ? programs : custom;
+        const shortcut = mode === 'rule' && lookup(query, prefixes);
+        selectFirst = !shortcut && (Boolean(firstGroup.exact) || programs.results.length + custom.results.length === 1);
+        if (mode === 'rule' && !query)
             option(anyDepartment, 'Any department');
+        if (shortcut) {
+            option({ match: 'begins', department: shortcut.code }, departmentName(shortcut), `Starts with ${shortcut.code}`);
+        }
         group(programs.results);
         group(custom.results, 'Custom imports');
-        if (!choices.childElementCount) {
-            const empty = document.createElement('p');
-            empty.textContent = 'No departments found.';
-            choices.append(empty);
+        if (query && !isKnownCode(query)) {
+            option({ match: 'exact', department: query }, `Use custom code “${query}”`);
         }
-        choices.scrollTop = 0;
     }
-    function showText(manual) {
-        form.hidden = !manual;
-        get('department-list').hidden = manual;
-        get('picker-title').textContent = manual ? (testing ? 'Enter a department' : 'Match department text') : 'Choose a department';
-        if (picker.open)
-            (manual ? value : search).focus();
-    }
-    search.value = '';
+    const customCode = current.match === 'exact' && !isKnownCode(current.department);
+    search.value = customCode ? current.department : '';
+    search.hidden = prefix;
     search.oninput = filter;
+    filter();
     picker.onkeydown = (event) => {
-        if (!form.hidden || event.isComposing)
+        if (event.isComposing)
             return;
         const rows = [...choices.querySelectorAll('button')];
-        if (event.key === 'Enter' && event.target === search && search.value.trim()) {
+        if (event.key === 'Enter' && event.target === search) {
             event.preventDefault();
-            if (selectFirst)
+            // Imported literal codes can also be program aliases, such as CS.
+            if (customCode && search.value === current.department)
+                picker.hidePopover();
+            else if (selectFirst)
                 rows[0]?.click();
             else
                 rows[0]?.focus();
+            return;
         }
         if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')
             return;
@@ -100,45 +149,9 @@ export function openPicker(mode, current, onSelect) {
             return;
         event.preventDefault();
         const next = index + (event.key === 'ArrowDown' ? 1 : -1);
-        if (next < 0)
+        if (next < 0 && !prefix)
             search.focus();
         else
             rows[next]?.focus();
     };
-    const any = current.match === 'anything';
-    match.value = any || testing ? 'exact' : current.match;
-    value.value = any ? '' : current.department;
-    function updatePlaceholder() {
-        value.placeholder = match.value === 'begins' ? 'e.g. ENG/' : match.value === 'contains' ? 'e.g. Engineering' : 'Department value';
-    }
-    match.onchange = updatePlaceholder;
-    updatePlaceholder();
-    value.setCustomValidity('');
-    value.oninput = () => value.setCustomValidity('');
-    get('match-label').hidden = testing;
-    get('manual').textContent = testing ? 'Enter manually' : 'Match text';
-    get('manual').onclick = () => {
-        if (search.value.trim())
-            value.value = search.value.trim();
-        value.setCustomValidity('');
-        showText(true);
-    };
-    get('browse').onclick = () => showText(false);
-    form.onsubmit = (event) => {
-        event.preventDefault();
-        if (!value.value.trim()) {
-            value.setCustomValidity('Enter a department value.');
-            value.reportValidity();
-            return;
-        }
-        select({ match: match.value, department: value.value });
-    };
-    filter();
-    const known = lookup(current.department) || customImports.some(({ code }) => code === current.department);
-    showText(!any && (current.match !== 'exact' || !known));
-    picker.showModal();
-    if (!form.hidden)
-        value.focus();
-    else
-        choices.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' });
 }

@@ -1,9 +1,12 @@
 import { insertionIndex, readRule, roleNames } from "./rules.js";
 import { get, renderRoles } from "./ui.js";
-import { anyDepartment, describeDepartment, openPicker } from "./picker.js";
+import { anyDepartment, describeDepartment, preparePicker } from "./picker.js";
 const dialog = get('editor');
 const form = get('edit-form');
 const department = get('dept');
+const match = form.elements.namedItem('match');
+const text = get('text-value');
+const prefixes = get('prefixes');
 const yearMatch = get('year-match');
 const year = get('year');
 const role = get('role');
@@ -18,13 +21,40 @@ export function openEditor(draft, target, save) {
     get('save').textContent = target === 'new' ? 'Add rule' : 'Save';
     get('conditions').hidden = unverified;
     get('role-label').classList.toggle('sr-only', unverified);
-    let condition = existing ? { match: existing.match, department: existing.department } : anyDepartment;
-    department.textContent = describeDepartment(condition);
-    department.onclick = () => openPicker('rule', condition, (choice) => {
-        condition = choice;
+    const byText = existing?.match === 'begins' || existing?.match === 'contains';
+    let selection = existing && !byText ? existing : anyDepartment;
+    match.value = byText ? existing.match : 'exact';
+    text.value = byText ? existing.department : '';
+    department.textContent = describeDepartment(selection);
+    function updateMatch() {
+        error.textContent = '';
+        department.hidden = match.value !== 'exact';
+        get('text-match').hidden = text.disabled = unverified || match.value === 'exact';
+        text.placeholder = match.value === 'begins' ? 'e.g. ENG/' : 'e.g. Engineering';
+        prefixes.hidden = match.value !== 'begins';
+    }
+    function choosePrefix(code) {
+        match.value = 'begins';
+        text.value = code;
+        updateMatch();
+        text.focus();
+    }
+    department.onclick = () => preparePicker(department, 'rule', selection, (choice) => {
+        if (choice.match === 'begins')
+            return choosePrefix(choice.department);
+        selection = choice;
         department.textContent = describeDepartment(choice);
         error.textContent = '';
     });
+    prefixes.onclick = () => {
+        const current = { match: 'begins', department: text.value };
+        preparePicker(prefixes, 'prefix', current, (choice) => choosePrefix(choice.department));
+    };
+    get('match').onchange = updateMatch;
+    text.oninput = () => {
+        error.textContent = '';
+    };
+    updateMatch();
     yearMatch.value = existing?.yearMatch ?? 'all';
     year.value = existing && existing.yearMatch !== 'all' ? String(existing.year) : '';
     function updateYear() {
@@ -71,7 +101,8 @@ export function openEditor(draft, target, save) {
             else {
                 const rule = readRule({
                     roles: pending,
-                    ...condition,
+                    match: match.value === 'exact' ? selection.match : match.value,
+                    department: match.value === 'exact' ? selection.department : text.value,
                     yearMatch: yearMatch.value,
                     year: year.value,
                 });
@@ -92,5 +123,5 @@ export function openEditor(draft, target, save) {
     updateYear();
     showRoles();
     dialog.showModal();
-    (unverified ? role : department).focus();
+    (unverified ? role : byText ? text : department).focus();
 }
