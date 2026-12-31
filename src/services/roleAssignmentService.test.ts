@@ -253,8 +253,13 @@ describe('verification adapter', () => {
         expect(send).not.toHaveBeenCalled();
 
         await UserModel.create(profile);
-        await assignGuildRoles(guild, discordId, { kind: 'verify' });
+        const client = { guilds: { cache: new Map([[guildId, guild]]) } } as unknown as Client;
+        const onResult = jest.fn();
+        expect(await assignAllRoles(client, discordId, { onResult })).toMatchObject({ changed: 1, noMatch: 0 });
+        expect(onResult).toHaveBeenCalledWith(guildId, { name: 'CS Club', roles: [] });
         expect([...current.keys()]).toEqual(['manual']);
+        await new GuildMemberAddEventHandler(client).execute(joining);
+        expect(send.mock.calls[0][0].embeds[0].toJSON().description).toContain('verified in this server');
         expect(remove).toHaveBeenCalledTimes(1);
     });
 
@@ -498,7 +503,9 @@ describe('verification adapter', () => {
         const { guild } = discord('SE');
         const client = { guilds: { cache: new Map([[guildId, guild]]) } } as unknown as Client;
         await UserModel.create({ ...profile, department: 'Arts' });
-        expect(await assignAllRoles(client, discordId)).toMatchObject({ changed: 1, noMatch: 1 });
+        const onResult = jest.fn();
+        expect(await assignAllRoles(client, discordId, { onResult })).toMatchObject({ changed: 1, noMatch: 1 });
+        expect(onResult).toHaveBeenCalledWith(guildId, { name: 'CS Club', noMatch: true });
         expect(await assignAllRoles(client, discordId)).toMatchObject({ unchanged: 1, noMatch: 1 });
     });
 

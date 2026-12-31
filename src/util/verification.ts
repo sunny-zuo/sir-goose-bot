@@ -90,15 +90,17 @@ async function syncOrRequestLink(client: Client, interaction: VerificationIntera
             await interaction.editReply({ embeds: [embed], components: result.error === 'banned' ? [] : [actions] });
             return;
         }
-        if (!result.value.desired.length) {
+        if (result.value.selection.kind === 'no-match') {
             embed
                 .setTitle('No matching roles')
                 .setColor('Blue')
                 .setDescription(
                     'No roles matched your profile in this server. If you expected a role, ask a server admin to check the verification rules.'
                 );
-        } else {
+        } else if (result.value.desired.length) {
             embed.setTitle('Roles up to date').setDescription(`Your verification roles are ${roleMentions(result.value.desired)}.`);
+        } else {
+            embed.setTitle('You’re verified in this server!');
         }
     } else {
         const user = await UserModel.findOne({ discordId: discordUser.id }).lean();

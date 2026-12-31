@@ -57,6 +57,16 @@ it('shows all desired roles on a no-op sync without claiming Microsoft authentic
     expect(send).not.toHaveBeenCalled();
 });
 
+it('confirms verification when the server only assigns unverified roles', async () => {
+    jest.spyOn(roles, 'assignGuildRoles').mockResolvedValue({
+        success: true,
+        value: { selection: { kind: 'no-verified-rules' }, desired: [], add: [], remove: [], nicknameChanged: false },
+    });
+    const { interaction, response } = request();
+    await sendVerificationReplies(client, interaction);
+    expect(response().title).toContain('verified in this server');
+});
+
 it('reports a genuine non-match separately from errors', async () => {
     jest.spyOn(roles, 'assignGuildRoles').mockResolvedValue({
         success: true,

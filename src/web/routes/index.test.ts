@@ -557,20 +557,27 @@ it('offers a retry when no DM server lookup succeeds', async () => {
 it('distinguishes servers without a matching rule from failed role checks', async () => {
     const view = await signInWithResults([
         { name: 'CS Club', roles: ['Student'] },
-        { name: 'MathSoc', roles: [] },
+        { name: 'MathSoc', noMatch: true },
+        { name: 'Book Club', roles: [] },
     ]);
     expect(view).toMatchObject({
         title: success,
         servers: [
             { server: 'CS Club', status: 'ready' },
             { server: 'MathSoc', status: 'no-match', title: 'No matching roles' },
+            { server: 'Book Club', status: 'ready', title: success },
         ],
     });
 });
 
 it.each([undefined, guildId])('explains when no roles match after sign-in from %s', async (server) => {
-    const view = await signInWithResults([{ name: 'CS Club', roles: [] }], server);
+    const view = await signInWithResults([{ name: 'CS Club', noMatch: true }], server);
     expect(view).toMatchObject({ status: 'no-match', title: 'No matching roles', message: expect.stringContaining('admin') });
+});
+
+it.each([undefined, guildId])('confirms verification when a server only assigns unverified roles, starting from %s', async (server) => {
+    const view = await signInWithResults([{ name: 'CS Club', roles: [] }], server);
+    expect(view).toMatchObject({ status: 'ready', title: success });
 });
 
 it('shows confirmed servers and roles when sign-in started in DMs', async () => {

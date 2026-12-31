@@ -25,7 +25,7 @@ const checkFailed: RoleResult = {
 
 function serverResult(update: ServerRoleUpdate): RoleResult {
     if ('error' in update) return { ...failureMessage(update.error), server: update.name };
-    if (!update.roles.length) return { ...noMatch, server: update.name };
+    if ('noMatch' in update) return { ...noMatch, server: update.name };
     return {
         status: 'ready',
         title: 'You’re verified!',
@@ -90,7 +90,7 @@ function directMessageResult({ servers, missedServer }: Receipt): RoleResult {
         return { status: 'notice', title: 'Some roles need attention', message: 'Check the servers below to see what to do next.' };
     }
     if (servers.every((server) => server.status === 'no-match')) return noMatch;
-    return { status: 'ready', title: 'You’re verified!', message: 'Your roles are listed below. You can return to Discord.' };
+    return { status: 'ready', title: 'You’re verified!', message: 'You can return to Discord.' };
 }
 
 // These read-only results live in this bot process. A restart or expiry falls back

@@ -89,7 +89,11 @@ describe('rule selection', () => {
 
     it('supports rulesets that only assign unverified roles', () => {
         const onlyWaiting = { ...config, rules: [] };
-        expect(plan(se, ['waiting'], onlyWaiting).remove).toEqual(['waiting']);
+        expect(plan(se, ['waiting'], onlyWaiting)).toMatchObject({
+            selection: { kind: 'no-verified-rules' },
+            desired: [],
+            remove: ['waiting'],
+        });
         expect(plan(unverified, [], onlyWaiting).add).toEqual(['waiting']);
     });
 
