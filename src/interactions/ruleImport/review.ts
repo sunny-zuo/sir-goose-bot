@@ -54,7 +54,7 @@ export async function reviewRuleImport(interaction: ModalSubmitInteraction | But
         }
 
         const draft = result.value;
-        const choice = await confirmDraft(interaction, draft, !input);
+        const choice = await confirmDraft(interaction, draft);
         if (!choice) return;
         const config = await saveRules(guild, draft);
         if (!config) {
@@ -75,13 +75,9 @@ export async function reviewRuleImport(interaction: ModalSubmitInteraction | But
     }
 }
 
-async function confirmDraft(
-    interaction: ModalSubmitInteraction<'cached'> | ButtonInteraction<'cached'>,
-    draft: RuleDraft,
-    restoring: boolean
-) {
+async function confirmDraft(interaction: ModalSubmitInteraction<'cached'> | ButtonInteraction<'cached'>, draft: RuleDraft) {
     const { guild, user } = interaction;
-    const preview = rulePreview(draft, restoring);
+    const preview = rulePreview(draft);
     if (!preview) {
         const next = draft.current.enableVerification ? 'Use `/verifyall` to sync existing members.' : 'Enable verification in `/config`.';
         await interaction.editReply(`These rules are already saved. ${next}`);

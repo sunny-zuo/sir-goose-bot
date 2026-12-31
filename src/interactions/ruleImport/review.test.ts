@@ -1,4 +1,12 @@
-import { ButtonInteraction, Collection, DiscordjsErrorCodes, Guild, MessageFlags, ModalSubmitInteraction } from 'discord.js';
+import {
+    ButtonInteraction,
+    ChatInputCommandInteraction,
+    Collection,
+    DiscordjsErrorCodes,
+    Guild,
+    MessageFlags,
+    ModalSubmitInteraction,
+} from 'discord.js';
 import { MongoMemoryServer } from 'mongodb-memory-server-core';
 import { connect, connection } from 'mongoose';
 import type Client from '#src/Client';
@@ -6,7 +14,7 @@ import GuildConfigModel from '#models/guildConfig.model';
 import UserModel from '#models/user.model';
 import { reviewRules, saveRules } from '#services/ruleImport';
 import { GuildConfigCache } from '#util/guildConfigCache';
-import { verificationRulesMessage } from './panel';
+import { showVerificationRules, verificationRulesMessage } from './panel';
 import { serializeVerificationRules } from '#util/verificationRules';
 import { VerifyRulesButton } from '../button/verifyRulesButton';
 import { VerifyRulesModalSubmitInteractionHandler } from '../modal/verifyRulesModalSubmitInteractionHandler';
@@ -73,7 +81,16 @@ function review(text = serializeVerificationRules(reordered)) {
     const submit = () =>
         new VerifyRulesModalSubmitInteractionHandler(client).execute({ ...interaction, fields } as unknown as ModalSubmitInteraction);
     const restore = () => new VerifyRulesButton(client).execute(interaction as unknown as ButtonInteraction, 'restore');
-    return { submit, restore, interaction, action, message, roles, add, remove, fields };
+    const selection = {
+        ...action,
+        customId: 'ruleExample',
+        isButton: () => false,
+        isUserSelectMenu: () => true,
+        values: ['2'],
+        editReply: jest.fn(),
+    };
+    const cancel = { ...action, customId: 'cancelRules' };
+    return { submit, restore, interaction, action, message, roles, add, remove, fields, selection, cancel };
 }
 
 let mongo: MongoMemoryServer;
@@ -99,16 +116,9 @@ beforeEach(async () => {
 afterEach(() => jest.restoreAllMocks());
 
 it('privately explains the actual effect of a reorder and lets the requester test another member before cancelling', async () => {
-    const { submit, interaction, message, action, add, remove } = review();
-    const selection = {
-        ...action,
-        customId: 'ruleExample',
-        isButton: () => false,
-        isUserSelectMenu: () => true,
-        values: ['2'],
-        editReply: jest.fn(),
-    };
-    message.awaitMessageComponent.mockResolvedValueOnce(selection).mockResolvedValueOnce({ ...action, customId: 'cancelRules' });
+    await GuildConfigModel.updateOne({ guildId }, { $set: { enableVerification: true } });
+    const { submit, interaction, message, action, add, remove, selection, cancel } = review();
+    message.awaitMessageComponent.mockResolvedValueOnce(selection).mockResolvedValueOnce(cancel);
     await submit();
 
     expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
@@ -137,6 +147,30 @@ it('privately explains the actual effect of a reorder and lets the requester tes
         serializeVerificationRules(original)
     );
 });
+
+it.each([false, true])(
+    'keeps setup private, including a picker opened before verification was disabled (started enabled = %s)',
+    async (enabled) => {
+        if (enabled) await GuildConfigModel.updateOne({ guildId }, { $set: { enableVerification: true } });
+        const { submit, interaction, message, selection, cancel } = review();
+        message.awaitMessageComponent
+            .mockImplementationOnce(async () => {
+                if (enabled) await GuildConfigModel.updateOne({ guildId }, { $set: { enableVerification: false } });
+                return selection;
+            })
+            .mockResolvedValueOnce(cancel);
+        await submit();
+        const preview = interaction.editReply.mock.calls[0][0];
+        expect(preview.embeds[0].toJSON().description).toContain('Your preview');
+        expect(preview.components).toHaveLength(enabled ? 2 : 1);
+        expect(preview.components.at(-1).toJSON().components[0].custom_id).toBe('saveRules');
+        expect(interaction.guild.members.fetch).toHaveBeenCalledTimes(1);
+        expect(interaction.guild.members.fetch).toHaveBeenCalledWith(expect.objectContaining({ user: '1' }));
+        const blocked = selection.editReply.mock.calls[0][0].embeds[0].toJSON().description;
+        expect(blocked).toContain(enabled ? 'settings changed' : 'disabled');
+        expect(blocked).not.toContain('Would add');
+    }
+);
 
 it('does not create any settings for a timed-out first preview', async () => {
     await GuildConfigModel.deleteMany({});
@@ -238,6 +272,56 @@ it('reports the failing rule and leaves storage alone when an import contains in
     );
 });
 
+it('exports current role names by ID even when verification is off, without changing saved settings', async () => {
+    const { interaction, roles } = review();
+    roles.get('10')!.name = 'Student';
+    roles.get('30')!.name = 'Pending';
+    await showVerificationRules(interaction as unknown as ChatInputCommandInteraction);
+    const copy = interaction.editReply.mock.calls[0][0].components[1].toJSON().items[0].components[0].content;
+    expect(copy).toContain('"roles":["Student","Eng"]');
+    expect(copy).toContain('"unverified":{"roles":["Pending"]}');
+    const stored = await GuildConfigCache.fetchConfig(guildId, true);
+    expect(serializeVerificationRules(stored.verificationRules)).toBe(serializeVerificationRules(original));
+});
+
+it('gives a private retry when Discord cannot provide current role names', async () => {
+    const { interaction } = review();
+    interaction.guild.roles.fetch.mockRejectedValueOnce(new Error('Unavailable'));
+    await showVerificationRules(interaction as unknown as ChatInputCommandInteraction);
+    expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+    expect(interaction.editReply).toHaveBeenCalledWith(expect.stringContaining('/verifyrules'));
+});
+
+it.each(['deleted', 'uneditable'])('keeps a usable backup when repairing a %s role', async (problem) => {
+    const backup = { baseYear: -1, rules: [everyone] };
+    await GuildConfigModel.updateOne({ guildId }, { $set: { previousVerificationRules: backup } });
+    const repair = review(serializeVerificationRules({ baseYear: -1, rules: [], unverified: original.unverified }));
+    if (problem === 'deleted') repair.roles.delete('20');
+    else repair.roles.get('20')!.editable = false;
+    await repair.submit();
+    const saved = await GuildConfigCache.fetchConfig(guildId, true);
+    expect(saved.verificationRules?.rules).toHaveLength(0);
+    expect(serializeVerificationRules(saved.previousVerificationRules)).toBe(serializeVerificationRules(backup));
+    await repair.restore();
+    const restored = await GuildConfigCache.fetchConfig(guildId, true);
+    expect(serializeVerificationRules(restored.verificationRules)).toBe(serializeVerificationRules(backup));
+    expect(restored.verificationRules?.forceRename).toBe(true);
+});
+
+it('checks the restored role again at confirmation', async () => {
+    await review().submit();
+    const { roles, restore, message, action } = review();
+    message.awaitMessageComponent.mockImplementationOnce(() => {
+        roles.get('20')!.editable = false;
+        return Promise.resolve(action);
+    });
+    await restore();
+    expect(action.editReply.mock.calls[0][0].embeds[0].toJSON().title).toBe('No rules changed');
+    const saved = await GuildConfigCache.fetchConfig(guildId, true);
+    expect(serializeVerificationRules(saved.verificationRules)).toBe(serializeVerificationRules(reordered));
+    expect(serializeVerificationRules(saved.previousVerificationRules)).toBe(serializeVerificationRules(original));
+});
+
 it('preserves the backup on a no-op and restores by ID after a rename, never by a recycled name', async () => {
     await review().submit();
     const identical = review();
@@ -253,8 +337,9 @@ it('preserves the backup on a no-op and restores by ID after a rename, never by 
 
     const restore = review();
     restore.roles.get('20')!.name = 'Renamed';
+    restore.roles.set('21', { id: '21', name: 'Renamed', editable: true });
     await restore.restore();
-    expect(restore.interaction.editReply.mock.calls[0][0].components[1].toJSON().components[0].label).toBe('Restore rules');
+    expect(restore.interaction.editReply.mock.calls[0][0].components.at(-1).toJSON().components[0].label).toBe('Restore rules');
     const saved = await GuildConfigCache.fetchConfig(guildId, true);
     expect(saved.verificationRules?.rules[0].roles[1]).toMatchObject({ name: 'Renamed', id: '20' });
     expect(saved.verificationRules?.forceRename).toBe(true);

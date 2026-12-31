@@ -131,7 +131,7 @@ describe('verification configuration and bulk confirmations', () => {
     });
 
     it('shows the same private, copyable rules from the command and the config button', async () => {
-        const panel = { guildId, deferReply: jest.fn(), editReply: jest.fn() };
+        const { command: panel } = request('skip');
         await new VerifyRules({} as Client).execute(panel as unknown as ChatInputCommandInteraction);
         const collector = { on: jest.fn() };
         const screen = { guildId, update: jest.fn(), message: { createMessageComponentCollector: () => collector } };

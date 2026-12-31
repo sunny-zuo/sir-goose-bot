@@ -18,8 +18,8 @@ function outcome({ selection, desired }: RolePlan) {
     }
 }
 
-async function memberExample(guild: Guild, draft: RuleDraft, userId: string) {
-    const result = await previewRuleChange(guild, userId, draft);
+async function memberExample(guild: Guild, draft: RuleDraft, requesterId: string, targetId: string) {
+    const result = await previewRuleChange(guild, requesterId, draft, targetId);
     if (!result.success) return describeProblem(result);
     const { before, after } = result.value;
     const lines = [];
@@ -45,7 +45,8 @@ function changesFile(changes: string[], available: RuleDraft['available']) {
     return { name: 'rule-changes.txt', attachment: Buffer.from(text) };
 }
 
-export function rulePreview(draft: RuleDraft, restoring: boolean) {
+export function rulePreview(draft: RuleDraft) {
+    const restoring = 'restore' in draft.source;
     const { current, rules, released } = draft;
     const changes = ruleChanges(current.verificationRules, rules);
     if (!changes.length) return null;
@@ -82,10 +83,10 @@ export function rulePreview(draft: RuleDraft, restoring: boolean) {
     );
     return {
         files: hidden ? [changesFile(changes, draft.available)] : [],
-        components: [new ActionRowBuilder<UserSelectMenuBuilder>().addComponents(picker), actions],
+        components: current.enableVerification ? [new ActionRowBuilder<UserSelectMenuBuilder>().addComponents(picker), actions] : [actions],
         async embed(guild: Guild, requesterId: string, targetId = requesterId) {
             const name = targetId === requesterId ? 'Your preview' : `Preview for ${userMention(targetId)}`;
-            const details = await memberExample(guild, draft, targetId);
+            const details = await memberExample(guild, draft, requesterId, targetId);
             return new EmbedBuilder()
                 .setTitle(title)
                 .setColor('Blue')

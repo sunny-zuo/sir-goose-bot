@@ -11,15 +11,21 @@ import {
     TextDisplayBuilder,
 } from 'discord.js';
 import type { GuildConfig } from '#models/guildConfig.model';
-import { GuildConfigCache } from '#util/guildConfigCache';
+import { fetchRuleSettings } from '#services/ruleImport';
+import { logger } from '#util/logger';
 import { serializeVerificationRules } from '#util/verificationRules';
 import { ruleChanges, summarizeRules } from './changes';
 
 export async function showVerificationRules(interaction: ButtonInteraction | ChatInputCommandInteraction) {
-    if (!interaction.guildId) return;
+    if (!interaction.guild) return;
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-    const config = await GuildConfigCache.fetchConfig(interaction.guildId, true);
-    await interaction.editReply(verificationRulesMessage(config));
+    const settings = await fetchRuleSettings(interaction.guild).catch((error) => {
+        logger.error({ guildId: interaction.guildId, error: error?.name }, 'Could not load verification rules');
+        return null;
+    });
+    await interaction.editReply(
+        settings ? verificationRulesMessage(settings.current) : 'I couldn’t load this server’s rules. Try `/verifyrules` again.'
+    );
 }
 
 export function verificationRulesMessage(config: GuildConfig) {

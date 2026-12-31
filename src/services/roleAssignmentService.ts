@@ -165,11 +165,19 @@ export async function previewGuildRoles(guild: Guild, userId: string, change?: G
 // before verification is enabled, or while the existing rules need repair.
 export async function previewRuleChange(
     guild: Guild,
-    userId: string,
-    draft: RuleDraft
+    requesterId: string,
+    draft: RuleDraft,
+    userId = requesterId
 ): Promise<ResultSuccess<{ before?: RolePlan; after: RolePlan }> | SyncProblem> {
     try {
         await activeSyncs.get(`${guild.id}:${userId}`);
+        // A server can turn verification off while the member picker is open.
+        // Only the requester's own preview is available during setup.
+        if (userId !== requesterId) {
+            if (!draft.current.enableVerification) return { success: false, error: 'disabled' };
+            const enabled = await GuildModel.exists({ guildId: guild.id, enableVerification: true, updatedAt: draft.current.updatedAt });
+            if (!enabled) return { success: false, error: 'settings-changed' };
+        }
         const data = await loadRoleMember(guild, userId);
         if (!data.success) return data;
         const current = { ...draft.current, enableVerification: true };

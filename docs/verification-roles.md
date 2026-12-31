@@ -58,12 +58,12 @@ You need **Manage Server** and **Manage Roles** across the server. Only you can 
 3. Put specific rules first. Select the copy icon next to Edit to make a variation. **Add copy** inserts it above the original. Drag rows to reorder them, or use the six dots to enter a position or move with the arrow keys. On a touchscreen, hold a row before dragging or drag the dots directly. **Skipped** means earlier rules cover every possible match. Select a rule number in that warning to see the earlier rule.
 4. Set **Unverified roles** for people who join or sync before verifying. You can use them without any verified rules. When someone verifies, Sir Goose removes these roles unless their first matching rule also grants them. Unrelated roles stay untouched.
 5. Export from the builder and choose **Update Rules**. Paste up to 4,000 characters or upload one `.json` file up to 64 KB. Include at least one verified rule or unverified role.
-6. Review the changes privately. **Your preview** shows what a normal sync would do for you. Use **Test with another member** to check someone else. The preview omits Waterloo profile details. **Cancel** or let the preview expire after ten minutes to leave everything as it was.
+6. Review the changes privately. **Your preview** shows what a normal sync would do for you. Once verification is on, **Test with another member** shows someone else’s matching rule and expected roles. A match can tell you about their program or start year. **Cancel** or let the preview expire after ten minutes to leave everything as it was.
 7. **Save rules** replaces the entire ruleset, including unverified roles. A missing `unverified` section or an empty list clears those roles from the rules. Sir Goose keeps nickname settings and tracks roles by ID. If verification is off, enable it in `/config` → **Verification** when ready.
 
 The builder restores the last saved draft on refresh when the browser allows session storage. **Undo** (Ctrl/Cmd+Z) reverses up to 20 changes, including imports. Refreshing clears undo history and unsaved form input.
 
-To undo the last change, open `/verifyrules` → **Restore previous**, review it and choose **Restore rules**. This restores one saved ruleset. If members’ roles have already changed, review the sync options below. A deleted role must be replaced in the builder.
+To go back, open `/verifyrules` → **Restore previous**, review the changes and choose **Restore rules**. Sir Goose keeps one previous ruleset. Repairing a deleted or inaccessible role preserves the last usable backup. A renamed role keeps its ID, but a deleted role must be replaced in the builder. If members’ roles have already changed, review the sync options below.
 
 ### Syncing roles after a change
 
@@ -136,7 +136,7 @@ Run `npm test -- --runInBand` and `npm run typecheck`. The domain tests use plai
 #### Rule imports
 
 - The existing command, posted buttons and older paste form still work. A new command deployment is unnecessary. Check a small paste, a file over 4,000 characters, cancellation, stale settings and restoration on a test server.
-- [The upload reader](../src/interactions/ruleImport/input.ts) accepts a Discord attachment only, rejects redirects and limits both the reported and streamed size to 64 KiB. [The import service](../src/services/ruleImport.ts) checks the same text against fresh server roles on confirmation. A save records the previous rules in the same server document.
+- [The upload reader](../src/interactions/ruleImport/input.ts) accepts a Discord attachment only, rejects redirects and limits both the reported and streamed size to 64 KiB. [The import service](../src/services/ruleImport.ts) checks the same text against fresh server roles on confirmation. Restoration checks stored role IDs directly. A save records the previous rules in the same server document only if Sir Goose can still apply them.
 
 #### Unverified roles
 
