@@ -6,9 +6,14 @@ For roadmap work, start with `plans/README.md` if present. Local plans are gitig
 
 - **Define the intended change** and what must keep working. Test both the reply and the actual outcome, including partial failures.
 - **Keep each decision in one module.** Prefer one policy across servers. Look for branches, flags or state you can remove before adding an abstraction.
-- **Keep common actions short.** Preview consequential changes like role removals. On failure, say what succeeded and how to recover.
 - **Judge races by impact.** For rare, low-impact conflicts like a stale list, use a simple recheck or defer the fix. Address incorrect access, privacy leaks and data loss even when rare.
 - **Review the full diff** before handoff. Keep related code, tests and docs together. Explain each blocker’s impact and proposed fix. Separate optional follow-ups.
+
+## User experience
+
+- Write for members and admins without a technical background. Avoid jargon. Use familiar Discord terms like “server” for `guild`.
+- Walk through the common task. Cut unnecessary steps, label buttons by what they do and preview consequential changes like role removals.
+- On failure, say what worked and how to recover. For example, “Your account is linked, but I couldn’t update your roles. Run `/verify` in this server to try again.”
 
 ## Local checks
 
