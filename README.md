@@ -22,7 +22,7 @@ Sir Goose is built using discord.js v14, with full support for slash commands an
 
 Sir Goose uses the first matching rule. A sync can remove a role someone assigned manually, so use dedicated verification roles. For unverified members, both `/verifyall` and `/verifycheck` only add missing unverified roles. [See examples, override precedence and the rollout checklist](docs/verification-roles.md).
 
-Use the [rule builder](https://sebot.sunnyzuo.com/) to choose departments, order rules and set **Unverified roles**. Import your current JSON from `/verifyrules` first. Saving replaces the entire ruleset. The [guide for AI assistants](https://sebot.sunnyzuo.com/llms.txt) includes department mappings and sample rules.
+Use the [rule builder](https://sebot.sunnyzuo.com/) to choose departments, order rules and set **Unverified roles**. Start with the current JSON from `/verifyrules`. In **Update Rules**, paste the export or upload a JSON file to [preview the changes](docs/verification-roles.md#changing-rules) privately. You can test a member, save the rules and decide whether to sync. The [guide for AI assistants](https://sebot.sunnyzuo.com/llms.txt) includes department mappings and sample rules.
 
 Admins with **Manage Server** and **Manage Roles** can [check verification](docs/verification-roles.md#checking-verification) privately with `/verifycheck`. Choose a member to review their roles or leave the member blank to check the server. On any server with verification enabled, use `/verifyoverride` or the member menu to [create a server override](docs/verification-roles.md#managing-server-overrides).
 

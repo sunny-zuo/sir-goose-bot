@@ -9,8 +9,7 @@ import {
     EmbedBuilder,
     Guild,
     inlineCode,
-    Message,
-    ModalSubmitInteraction,
+    ButtonInteraction,
     PermissionsBitField,
     userMention,
 } from 'discord.js';
@@ -49,7 +48,7 @@ export class VerifyAll extends ChatCommand {
     }
 }
 
-export async function offerBulkSync(interaction: ChatInputCommandInteraction | ModalSubmitInteraction, released?: readonly RoleData[]) {
+export async function offerBulkSync(interaction: ChatInputCommandInteraction | ButtonInteraction, released?: readonly RoleData[]) {
     const { guild } = interaction;
     if (!guild) return;
     // A full fetch can leave deleted IDs in discord.js's cache. Only the returned
@@ -67,9 +66,10 @@ export async function offerBulkSync(interaction: ChatInputCommandInteraction | M
         retired.every(({ id }) => id !== guild.id && available.get(id)?.editable);
     const lines: string[] = [];
     if (checked.success) {
+        if (released) lines.push('Choose **Sync now** to update existing members or **Done** to leave their roles as they are.');
         const { unverifiedRoleIds } = checked.value;
         const otherRoles = [...managed.keys()].filter((id) => !unverifiedRoleIds.includes(id));
-        lines.push('For linked accounts and complete overrides, sync can add or remove roles, including roles assigned manually.');
+        lines.push('Syncing can remove manually assigned roles from verified members.');
         if (unverifiedRoleIds.length) {
             lines.push(
                 `**Unverified roles**  ${roleMentions(unverifiedRoleIds, 40)}\nUnverified members get missing roles and keep all existing roles.`
@@ -91,8 +91,11 @@ export async function offerBulkSync(interaction: ChatInputCommandInteraction | M
         lines.push(`**Removed from the rules**  ${names}\n${keep}`);
     }
     const embed = new EmbedBuilder().setTitle(title).setDescription(lines.join('\n\n'));
+    if (released && config.previousVerificationRules) {
+        embed.setFooter({ text: 'To go back, choose Restore previous in /verifyrules.' });
+    }
     if (!checked.success) {
-        await interaction.editReply({ embeds: [embed.setColor('Orange')] });
+        await interaction.editReply({ embeds: [embed.setColor('Orange')], components: [], attachments: [] });
         return;
     }
 
@@ -103,8 +106,13 @@ export async function offerBulkSync(interaction: ChatInputCommandInteraction | M
     if (canCleanUp) {
         row.addComponents(new ButtonBuilder().setCustomId('cleanup').setLabel('Sync and remove old roles').setStyle(ButtonStyle.Danger));
     }
-    row.addComponents(new ButtonBuilder().setCustomId('skip').setLabel('Skip').setStyle(ButtonStyle.Secondary));
-    const prompt = await interaction.editReply({ embeds: [embed.setColor('Blue')], components: [row] });
+    row.addComponents(
+        new ButtonBuilder()
+            .setCustomId('skip')
+            .setLabel(released ? 'Done' : 'Skip')
+            .setStyle(ButtonStyle.Secondary)
+    );
+    const prompt = await interaction.editReply({ embeds: [embed.setColor('Blue')], components: [row], attachments: [] });
     const choice = await waitForButton(prompt, interaction.user.id);
     if (choice?.customId !== 'sync' && !(choice?.customId === 'cleanup' && canCleanUp)) {
         const skipped = {
@@ -137,10 +145,19 @@ export async function offerBulkSync(interaction: ChatInputCommandInteraction | M
     }
 
     const message = await choice.editReply({ content: 'Loading members…', embeds: [], components: [] });
-    const details = await runBulkSync(guild, message, revision, cleanup);
+    // Import reviews are ephemeral. Only the interaction can edit their progress.
+    const details = await runBulkSync(
+        guild,
+        (embed) => {
+            const update = { content: null, embeds: [embed] };
+            return released ? choice.editReply(update) : message.edit(update);
+        },
+        revision,
+        cleanup
+    );
     if (!details) return;
 
-    // The progress message is public. Only the admin who confirmed the run should see member details.
+    // /verifyall has public progress. Keep failure details private in both flows.
     await choice
         .followUp({
             flags: MessageFlags.Ephemeral,
@@ -178,14 +195,19 @@ function privateFailureReport(examples: readonly string[], failed: number) {
     return new EmbedBuilder().setColor('Orange').setTitle('Members to check').setDescription(description);
 }
 
-async function runBulkSync(guild: Guild, message: Message, revision: number | undefined, cleanup: readonly RoleData[]) {
+async function runBulkSync(
+    guild: Guild,
+    update: (embed: EmbedBuilder) => Promise<unknown>,
+    revision: number | undefined,
+    cleanup: readonly RoleData[]
+) {
     // Losing access to the progress message must not interrupt an approved cleanup.
     let processed = 0;
     let total = 0;
     const report = (title: string, color: 'Blue' | 'Green' | 'Orange', detail?: string) => {
         const description = [total ? progressBar(processed, total) : '', detail].filter(Boolean).join('\n\n');
         const embed = new EmbedBuilder().setTitle(title).setDescription(description).setColor(color);
-        return message.edit({ content: null, embeds: [embed] }).catch((error) => {
+        return update(embed).catch((error) => {
             logger.warn({ err: error, guildId: guild.id, processed }, 'Could not display bulk verification progress');
         });
     };

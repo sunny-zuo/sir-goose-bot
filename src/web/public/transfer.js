@@ -91,19 +91,26 @@ export function openExport(draft) {
     output.value = JSON.stringify(draft);
     status.textContent = '';
     const size = output.value.length;
-    const tooLong = size > modalLimit;
-    get('export-steps').hidden = tooLong;
-    get('length').textContent = tooLong
-        ? `Shorten the rules by ${size - modalLimit} characters to fit Discord’s 4,000-character limit. You can still download a copy.`
-        : `${size.toLocaleString()} of 4,000 characters`;
-    get('length').classList.toggle('warning', tooLong);
+    const useFile = size > modalLimit;
+    const bytes = new TextEncoder().encode(output.value).length;
+    const overLimit = bytes > 64 * 1024;
+    get('export-method').textContent = useFile ? 'Upload the downloaded file to preview your rules.' : 'Paste or upload your rules to preview them.';
+    get('export-steps').hidden = overLimit;
+    get('length').textContent = overLimit
+        ? 'This file exceeds the 64 KB upload limit. You can download a copy to edit.'
+        : useFile
+            ? `verification-rules.json · ${(bytes / 1024).toFixed(1)} KB`
+            : `${size.toLocaleString()} of 4,000 characters`;
+    get('length').classList.toggle('warning', overLimit);
+    get('download').classList.toggle('primary', useFile && !overLimit);
+    get('export-status').hidden = overLimit;
     get('export-status').textContent = !draft.rules.length
-        ? 'This clears all rules for verified members.'
+        ? 'Saving clears all rules for verified members.'
         : !draft.unverified.roles.length
-            ? 'This clears any existing unverified roles from the server’s rules.'
-            : 'This replaces all rules, including unverified roles.';
+            ? 'Saving clears any existing unverified roles from the server’s rules.'
+            : 'Saving replaces all rules, including unverified roles.';
     get('download').href = 'data:application/json;charset=utf-8,' + encodeURIComponent(output.value);
     get('copy').onclick = () => copy(output, status, 'Rules copied.');
-    get('copy').hidden = tooLong;
+    get('copy').hidden = useFile;
     get('export-dialog').showModal();
 }

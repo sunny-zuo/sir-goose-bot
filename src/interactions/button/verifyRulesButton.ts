@@ -1,5 +1,7 @@
 import { canManageVerification } from '#util/verificationAccess';
-import { ButtonInteraction, LabelBuilder, EmbedBuilder, MessageFlags, ModalBuilder, TextInputBuilder, TextInputStyle } from 'discord.js';
+import { ButtonInteraction, EmbedBuilder, MessageFlags } from 'discord.js';
+import { ruleImportModal } from '../ruleImport/input';
+import { reviewRuleImport } from '../ruleImport/review';
 import { ButtonInteractionHandler } from './buttonInteractionHandler';
 import { Cooldown } from '#util/cooldown';
 import Client from '#src/Client';
@@ -14,7 +16,8 @@ export class VerifyRulesButton implements ButtonInteractionHandler {
         this.cooldown = new Cooldown(5, 3);
     }
 
-    async execute(interaction: ButtonInteraction): Promise<void> {
+    async execute(interaction: ButtonInteraction, action?: string): Promise<void> {
+        if (action === 'restore') return reviewRuleImport(interaction);
         if (!canManageVerification(interaction)) {
             await interaction.reply({
                 flags: MessageFlags.Ephemeral,
@@ -27,17 +30,6 @@ export class VerifyRulesButton implements ButtonInteractionHandler {
             return;
         }
 
-        const modal = new ModalBuilder().setCustomId('verifyRulesModal').setTitle('Verification Rules');
-
-        const ruleStringInput = new TextInputBuilder().setCustomId('ruleStringInput').setStyle(TextInputStyle.Paragraph).setRequired(true);
-
-        modal.addLabelComponents(
-            new LabelBuilder()
-                .setLabel('Paste rules from the rule builder')
-                .setDescription('This replaces all rules. Leaving out unverified roles clears them.')
-                .setTextInputComponent(ruleStringInput)
-        );
-
-        await interaction.showModal(modal);
+        await interaction.showModal(ruleImportModal());
     }
 }

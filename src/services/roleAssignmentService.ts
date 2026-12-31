@@ -1,9 +1,10 @@
-import { Guild, GuildMember, PermissionsBitField, RESTJSONErrorCodes, Snowflake } from 'discord.js';
+import { Guild, GuildMember, PermissionsBitField, RESTJSONErrorCodes, Role, Snowflake } from 'discord.js';
 import { isDeepStrictEqual } from 'node:util';
 import BanModel from '#models/ban.model';
-import GuildModel from '#models/guildConfig.model';
+import GuildModel, { GuildConfig } from '#models/guildConfig.model';
 import type { User } from '#models/user.model';
 import type Client from '#src/Client';
+import type { Identity } from '#src/verification/identity';
 import { calculateRolePlan, RolePlan } from '#src/verification/roles';
 import { ResultError, ResultSuccess } from '#types/index';
 import { RoleData, VerificationRules } from '#types/Verification';
@@ -13,6 +14,7 @@ import { Modlog } from '#util/modlog';
 import { guildRoleRules, GuildRuleProblem } from './guildRoleRules';
 import { describeProblem } from '#util/roleMessages';
 import { GuildOverrideChange, loadIdentity } from './verificationIdentity';
+import type { RuleDraft } from './ruleImport';
 
 type WriteFailure = ResultError<'update-failed' | 'partial-update'> & { action: 'add' | 'remove'; roleId: string };
 
@@ -43,6 +45,66 @@ type SyncRequest =
     | { kind: 'admin-sync'; approved: RolePlan; requestedBy: Snowflake }
     | { kind: 'bulk'; revision: number | undefined; cleanup: readonly RoleData[] };
 
+type RoleMember = {
+    member: GuildMember;
+    user: User | null;
+    identity: Identity;
+    overrideCreator?: string;
+};
+
+async function loadRoleMember(
+    guild: Guild,
+    userId: string,
+    { force = true, change, skipUnverified }: { force?: boolean; change?: GuildOverrideChange; skipUnverified?: boolean } = {}
+): Promise<ResultSuccess<RoleMember> | SyncProblem> {
+    // Confirm membership before looking up verification or ban data.
+    const member = await guild.members.fetch({ user: userId, force });
+    if (member.user.bot) return { success: false, error: 'bot' };
+
+    const { user, guildOverride, identity } = await loadIdentity(userId, guild.id, change);
+    if (change?.kind === 'create' && guildOverride) return { success: false, error: 'existing-override' };
+    if (skipUnverified && identity.kind === 'unverified') return { success: false, error: 'unverified' };
+
+    const ban = await BanModel.findOne({
+        guildId: guild.id,
+        unbanned: false,
+        $and: [
+            { $or: [{ expiry: { $gte: new Date() } }, { expiry: { $exists: false } }] },
+            { $or: user?.uwid ? [{ userId }, { uwid: user.uwid }] : [{ userId }] },
+        ],
+    })
+        .select('userId')
+        .lean();
+    if (ban) return { success: false, error: 'banned', bannedUserId: ban.userId };
+
+    if (identity.kind === 'unverified' && user?.verified) return { success: false, error: 'incomplete-profile' };
+    return { success: true, value: { member, user, identity, overrideCreator: guildOverride?.createdBy } };
+}
+
+function memberError(error: unknown, guildId: string, userId: string): SyncProblem {
+    const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+    if (code === RESTJSONErrorCodes.UnknownMember || code === RESTJSONErrorCodes.UnknownUser) {
+        return { success: false, error: 'not-a-member' };
+    }
+    logger.error({ err: error, guildId, userId }, 'Could not prepare verification roles');
+    return { success: false, error: 'lookup-failed' };
+}
+
+function planMemberRoles(
+    { member, identity }: RoleMember,
+    config: GuildConfig,
+    available: ReadonlyMap<string, Role>,
+    unverifiedMode: 'reconcile' | 'add-only',
+    cleanup?: readonly RoleData[]
+): RolePreview {
+    const rules = guildRoleRules(config, available, { cleanup, unverified: identity.kind === 'unverified' });
+    if (!rules.success) return rules;
+    return {
+        success: true,
+        value: calculateRolePlan({ identity, rules: rules.value, currentRoleIds: new Set(member.roles.cache.keys()), unverifiedMode }),
+    };
+}
+
 async function prepareMember(
     guild: Guild,
     userId: string,
@@ -53,38 +115,19 @@ async function prepareMember(
         const initial = await GuildConfigCache.fetchConfig(guild.id);
         if (!initial.enableVerification) return { success: false, error: 'disabled' };
 
-        // Cross-server sync visits enabled guilds where the person may not be a member.
-        // Confirm membership before reporting any guild-specific problems to moderators.
-        // Bulk runs already fetch the whole guild. Single role writes return clones,
-        // so individual and queued requests need a fresh snapshot before planning.
         const bulk = request.kind === 'bulk' ? request : undefined;
-        const member = await guild.members.fetch({ user: userId, force: !bulk || forceRefresh });
-        if (member.user.bot) return { success: false, error: 'bot' };
-
-        const change = request.kind === 'override-preview' ? request.change : undefined;
-        const { user, guildOverride, identity } = await loadIdentity(userId, guild.id, change);
-        if (change?.kind === 'create' && guildOverride) return { success: false, error: 'existing-override' };
-
-        // No unverified roles to add. Keep these members out of the sync totals.
-        if (bulk && identity.kind === 'unverified' && !initial.verificationRules?.unverified?.roles?.length) {
-            return { success: false, error: 'unverified' };
-        }
-
-        const ban = await BanModel.findOne({
-            guildId: guild.id,
-            unbanned: false,
-            $and: [
-                { $or: [{ expiry: { $gte: new Date() } }, { expiry: { $exists: false } }] },
-                { $or: user?.uwid ? [{ userId }, { uwid: user.uwid }] : [{ userId }] },
-            ],
-        })
-            .select('userId')
-            .lean();
-        if (ban) return { success: false, error: 'banned', bannedUserId: ban.userId };
+        const data = await loadRoleMember(guild, userId, {
+            // Bulk runs fetch the guild first. Queued writes need a fresh snapshot.
+            force: !bulk || forceRefresh,
+            change: request.kind === 'override-preview' ? request.change : undefined,
+            skipUnverified: !!bulk && !initial.verificationRules?.unverified?.roles?.length,
+        });
+        if (!data.success) return data;
+        const { member, user, identity, overrideCreator } = data.value;
 
         // A verification request without an eligible identity needs a sign-in link.
         // Do not apply unverified roles or require a working ruleset just to sign in.
-        if (identity.kind === 'unverified' && (user?.verified || request.kind === 'verify')) {
+        if (identity.kind === 'unverified' && request.kind === 'verify') {
             return { success: false, error: 'incomplete-profile' };
         }
 
@@ -96,24 +139,14 @@ async function prepareMember(
             adminSync ? guild.roles.fetch() : guild.roles.cache,
         ]);
         if (bulk && config.updatedAt?.getTime() !== bulk.revision) return { success: false, error: 'settings-changed' };
-        const rules = guildRoleRules(config, available, { cleanup: bulk?.cleanup, unverified: identity.kind === 'unverified' });
-        if (!rules.success) return rules;
-        const plan = calculateRolePlan({
-            identity,
-            rules: rules.value,
-            currentRoleIds: new Set(member.roles.cache.keys()),
-            unverifiedMode: bulk || adminSync ? 'add-only' : 'reconcile',
-        });
+        const plan = planMemberRoles(data.value, config, available, bulk || adminSync ? 'add-only' : 'reconcile', bulk?.cleanup);
+        if (!plan.success) return plan;
         return {
             success: true,
-            value: { member, plan, config: config.verificationRules, user, overrideCreator: guildOverride?.createdBy },
+            value: { member, plan: plan.value, config: config.verificationRules, user, overrideCreator },
         };
     } catch (error) {
-        if (error?.code === RESTJSONErrorCodes.UnknownMember || error?.code === RESTJSONErrorCodes.UnknownUser) {
-            return { success: false, error: 'not-a-member' };
-        }
-        logger.error({ err: error, guildId: guild.id, userId }, 'Could not prepare verification roles');
-        return { success: false, error: 'lookup-failed' };
+        return memberError(error, guild.id, userId);
     }
 }
 
@@ -126,6 +159,27 @@ async function preparePreview(guild: Guild, userId: string, request: PreviewRequ
 export async function previewGuildRoles(guild: Guild, userId: string, change?: GuildOverrideChange): Promise<RolePreview> {
     const prepared = await preparePreview(guild, userId, { kind: 'override-preview', change });
     return prepared.success ? { success: true, value: prepared.value.plan } : prepared;
+}
+
+// Both sides use the same identity and Discord roles. A draft can be tried
+// before verification is enabled, or while the existing rules need repair.
+export async function previewRuleChange(
+    guild: Guild,
+    userId: string,
+    draft: RuleDraft
+): Promise<ResultSuccess<{ before?: RolePlan; after: RolePlan }> | SyncProblem> {
+    try {
+        await activeSyncs.get(`${guild.id}:${userId}`);
+        const data = await loadRoleMember(guild, userId);
+        if (!data.success) return data;
+        const current = { ...draft.current, enableVerification: true };
+        const before = planMemberRoles(data.value, current, draft.available, 'add-only');
+        const after = planMemberRoles(data.value, { ...current, verificationRules: draft.rules }, draft.available, 'add-only');
+        if (!after.success) return after;
+        return { success: true, value: { before: before.success ? before.value : undefined, after: after.value } };
+    } catch (error) {
+        return memberError(error, guild.id, userId);
+    }
 }
 
 export async function previewAdminSync(guild: Guild, userId: string): Promise<AdminSyncPreview | SyncProblem> {

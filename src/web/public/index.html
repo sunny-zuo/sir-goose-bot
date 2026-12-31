@@ -65,7 +65,7 @@
       </div>
     </section>
     <div class="below" hidden id="apply">
-      <p>To apply changes, export and paste into <code>/verifyrules</code> in Discord.</p>
+      <p>Export your rules, then preview them in Discord with <code>/verifyrules</code>.</p>
       <button id="clear" class="link">Clear rules</button>
     </div>
     <div class="sr-only" id="announcement" role="status"></div>
@@ -201,13 +201,13 @@
       <h2 id="export-title">Export rules</h2>
       <button data-close aria-label="Close"><svg aria-hidden="true"><use href="assets/icons.svg#x"></use></svg></button>
     </div>
-    <p id="export-steps">Run <code>/verifyrules</code> in Discord, choose <strong>Update Rules</strong> and paste this text.</p>
+    <p id="export-steps">In Discord, choose <code>/verifyrules</code> → <strong>Update Rules</strong>. <span id="export-method"></span></p>
     <p id="export-status"></p>
     <textarea id="output" aria-label="Version 2 rules" rows="6" readonly spellcheck="false"></textarea>
     <p id="length" class="hint"></p>
     <p id="copy-status" role="status"></p>
     <div class="actions">
-      <a id="download" class="button" download="verification-rules.json"><svg aria-hidden="true"><use href="assets/icons.svg#export"></use></svg>Download</a>
+      <a id="download" class="button" download="verification-rules.json"><svg aria-hidden="true"><use href="assets/icons.svg#export"></use></svg>Download JSON</a>
       <button id="copy" class="button primary">Copy rules</button>
     </div>
   </dialog>
@@ -225,7 +225,7 @@
     <h3>Unverified roles</h3>
     <p>Bulk updates give unverified members any missing roles and keep their existing ones. When they verify, only their first matching rule applies.</p>
     <h3>Apply changes</h3>
-    <p>Export and paste into <code>/verifyrules</code> → <strong>Update Rules</strong>. Use exact role names and review removals before syncing. Sir Goose can remove roles assigned by hand.</p>
+    <p>Paste or upload your export in <code>/verifyrules</code> → <strong>Update Rules</strong>. Preview your changes before saving. Sync separately to update existing members. Sir Goose can remove roles assigned by hand.</p>
     <a class="setup" href="https://sir-goose.notion.site/sir-goose/Setting-Up-Verification-0f309b2a00fc4e198b5f2182d2452fcd" target="_blank" rel="noopener noreferrer">Setup guide</a>
     <div class="assist">
       <a id="guide" href="llms.txt" target="_blank" rel="noopener">Guide for AI assistants</a>

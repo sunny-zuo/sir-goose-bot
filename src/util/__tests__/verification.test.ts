@@ -225,83 +225,19 @@ describe('verification utilities', () => {
             }
         });
 
-        it('should fail when no roles are specified', () => {
-            const importedRule = createValidImportedRule({ roles: [] });
-
-            const result = parseRule(importedRule, mockGuildRoles);
-
-            expect(result.success).toBe(false);
-            if (!result.success) {
-                expect(result.error).toBe(
-                    'No roles to be assigned are specified for this rule. Please ensure you are copy and pasting correctly from the [rule creation tool](https://sebot.sunnyzuo.com/).'
-                );
-            }
+        it.each([
+            [{ roles: [] }, 'role'],
+            [{ roles: undefined }, 'role'],
+            [{ department: '' }, 'department'],
+            [{ department: undefined }, 'department'],
+            [{ match: 'invalid' }, 'department match'],
+            [{ match: undefined }, 'department match'],
+            [{ yearMatch: 'invalid' }, 'year condition'],
+            [{ yearMatch: undefined }, 'year condition'],
+        ])('identifies an invalid field in %p before looking up roles', (overrides, field) => {
+            const result = parseRule(createValidImportedRule(overrides), mockGuildRoles);
+            expect(result).toEqual({ success: false, error: expect.stringContaining(field) });
             expect(parseRolesSpy).not.toHaveBeenCalled();
-        });
-
-        it('should fail when roles array is undefined', () => {
-            const importedRule = createValidImportedRule({ roles: undefined });
-
-            const result = parseRule(importedRule, mockGuildRoles);
-
-            expect(result.success).toBe(false);
-            if (!result.success) {
-                expect(result.error).toBe(
-                    'No roles to be assigned are specified for this rule. Please ensure you are copy and pasting correctly from the [rule creation tool](https://sebot.sunnyzuo.com/).'
-                );
-            }
-        });
-
-        it('should fail when department is missing', () => {
-            const importedRule = createValidImportedRule({ department: '' });
-
-            const result = parseRule(importedRule, mockGuildRoles);
-
-            expect(result.success).toBe(false);
-            if (!result.success) {
-                expect(result.error).toBe(
-                    'The department to match with is missing from this rule. Please ensure you are copy and pasting correctly from the [rule creation tool](https://sebot.sunnyzuo.com/).'
-                );
-            }
-        });
-
-        it('should fail when department is undefined', () => {
-            const importedRule = createValidImportedRule({ department: undefined });
-
-            const result = parseRule(importedRule, mockGuildRoles);
-
-            expect(result.success).toBe(false);
-            if (!result.success) {
-                expect(result.error).toBe(
-                    'The department to match with is missing from this rule. Please ensure you are copy and pasting correctly from the [rule creation tool](https://sebot.sunnyzuo.com/).'
-                );
-            }
-        });
-
-        it('should fail when match type is invalid', () => {
-            const importedRule = createValidImportedRule({ match: 'invalid' });
-
-            const result = parseRule(importedRule, mockGuildRoles);
-
-            expect(result.success).toBe(false);
-            if (!result.success) {
-                expect(result.error).toBe(
-                    'The specified department match type is invalid. Please ensure you are copy and pasting correctly from the [rule creation tool](https://sebot.sunnyzuo.com/).'
-                );
-            }
-        });
-
-        it('should fail when match type is missing', () => {
-            const importedRule = createValidImportedRule({ match: undefined });
-
-            const result = parseRule(importedRule, mockGuildRoles);
-
-            expect(result.success).toBe(false);
-            if (!result.success) {
-                expect(result.error).toBe(
-                    'The specified department match type is invalid. Please ensure you are copy and pasting correctly from the [rule creation tool](https://sebot.sunnyzuo.com/).'
-                );
-            }
         });
 
         it('should accept all valid match types', () => {
@@ -322,32 +258,6 @@ describe('verification utilities', () => {
                     expect(result.value.matchType).toBe(matchType);
                 }
             });
-        });
-
-        it('should fail when yearMatch type is invalid', () => {
-            const importedRule = createValidImportedRule({ yearMatch: 'invalid' });
-
-            const result = parseRule(importedRule, mockGuildRoles);
-
-            expect(result.success).toBe(false);
-            if (!result.success) {
-                expect(result.error).toBe(
-                    'The specified year match type is invalid. Please ensure you are copy and pasting correctly from the [rule creation tool](https://sebot.sunnyzuo.com/).'
-                );
-            }
-        });
-
-        it('should fail when yearMatch type is missing', () => {
-            const importedRule = createValidImportedRule({ yearMatch: undefined });
-
-            const result = parseRule(importedRule, mockGuildRoles);
-
-            expect(result.success).toBe(false);
-            if (!result.success) {
-                expect(result.error).toBe(
-                    'The specified year match type is invalid. Please ensure you are copy and pasting correctly from the [rule creation tool](https://sebot.sunnyzuo.com/).'
-                );
-            }
         });
 
         it('should accept all valid yearMatch types', () => {
@@ -383,40 +293,10 @@ describe('verification utilities', () => {
             }
         });
 
-        it('should fail when year is not a valid number', () => {
-            const importedRule = createValidImportedRule({
-                yearMatch: 'equal',
-                year: 'not-a-number' as unknown as number,
-            });
-            const mockRoleData = [{ id: '123', name: 'Student' }];
-            parseRolesSpy.mockReturnValue({ success: true, value: mockRoleData });
-
-            const result = parseRule(importedRule, mockGuildRoles);
-
-            expect(result.success).toBe(false);
-            if (!result.success) {
-                expect(result.error).toBe(
-                    'The specified year to match is not a valid number. Please ensure you are copy and pasting correctly from the [rule creation tool](https://sebot.sunnyzuo.com/).'
-                );
-            }
-        });
-
-        it('should fail when year is not an integer', () => {
-            const importedRule = createValidImportedRule({
-                yearMatch: 'equal',
-                year: 2023.5,
-            });
-            const mockRoleData = [{ id: '123', name: 'Student' }];
-            parseRolesSpy.mockReturnValue({ success: true, value: mockRoleData });
-
-            const result = parseRule(importedRule, mockGuildRoles);
-
-            expect(result.success).toBe(false);
-            if (!result.success) {
-                expect(result.error).toBe(
-                    'The specified year to match is not an integer. Please ensure you are copy and pasting correctly from the [rule creation tool](https://sebot.sunnyzuo.com/).'
-                );
-            }
+        it.each(['not-a-number', 2023.5, Number.MAX_SAFE_INTEGER + 1])('rejects an invalid start year %p', (year) => {
+            parseRolesSpy.mockReturnValue({ success: true, value: [{ id: '123', name: 'Student' }] });
+            const result = parseRule(createValidImportedRule({ year: year as number }), mockGuildRoles);
+            expect(result).toEqual({ success: false, error: expect.stringContaining('whole number') });
         });
 
         it('should handle multiple roles successfully', () => {
