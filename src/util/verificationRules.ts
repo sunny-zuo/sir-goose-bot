@@ -92,7 +92,6 @@ export function parseRule(
 export function parseRuleSet(
     text: string,
     guildRoles: Collection<Snowflake, Role>,
-    allowUnverified: boolean,
     existing?: VerificationRules
 ): Result<{ rules: VerificationRules; managed: RoleRules['managed'] }, string> {
     let imported: VerificationImportV2;
@@ -119,15 +118,8 @@ export function parseRuleSet(
     }
 
     // Import the whole draft. The bot's compact export omits empty lists.
-    const names = imported.unverified?.roles ?? [];
-    if (!allowUnverified) {
-        const previous = existing?.unverified?.roles ?? [];
-        if (names.length !== previous.length || names.some((name, index) => name !== previous[index].name)) {
-            return { success: false, error: 'Unverified role editing is unavailable. Your existing rules have been preserved.' };
-        }
-        if (previous.length) rules.unverified = { roles: previous.map(({ id, name }) => ({ id, name })) };
-    } else if (names.length) {
-        const parsed = parseRoles(names, guildRoles);
+    if (imported.unverified?.roles.length) {
+        const parsed = parseRoles(imported.unverified.roles, guildRoles);
         if (!parsed.success) return { success: false, error: `I couldn’t save the unverified roles. ${parsed.error}` };
         rules.unverified = { roles: parsed.value };
     }

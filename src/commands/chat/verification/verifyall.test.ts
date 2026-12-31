@@ -95,7 +95,6 @@ describe('verification configuration and bulk confirmations', () => {
         await mongo.stop();
     });
     beforeEach(async () => {
-        jest.spyOn(AdminConfigCache, 'getConfig').mockImplementation((_key, fallback) => Promise.resolve(fallback ?? 'false'));
         await GuildConfigModel.deleteMany({});
         await GuildConfigModel.create({ guildId, enableVerification: true, verificationRules: previous });
     });
@@ -108,7 +107,8 @@ describe('verification configuration and bulk confirmations', () => {
         expect(message.files).toBeUndefined();
     });
 
-    it('imports only unverified roles by default and removes them from linked members during sync', async () => {
+    it('imports and exports unverified-only rules with rollout flags off and removes those roles from linked members', async () => {
+        jest.spyOn(AdminConfigCache, 'getConfig').mockResolvedValue('false');
         const { interaction, remove, add, reports } = request('sync');
         interaction.fields.getTextInputValue.mockReturnValue(JSON.stringify({ v: 2, rules: [], unverified: { roles: ['Old'] } }));
         await new VerifyRulesModalSubmitInteractionHandler({} as Client).execute(interaction as unknown as ModalSubmitInteraction);
@@ -173,9 +173,9 @@ describe('verification configuration and bulk confirmations', () => {
         expect(interaction.guild.members.fetch).not.toHaveBeenCalled();
     });
 
-    it('leaves the current rules intact if the admin flags cannot be loaded', async () => {
+    it('leaves the current rules intact if Discord roles cannot be loaded', async () => {
         const { interaction, prompt } = request('sync');
-        jest.mocked(AdminConfigCache.getConfig).mockRejectedValueOnce(new Error('offline'));
+        interaction.guild.roles.fetch.mockRejectedValueOnce(new Error('offline'));
         await new VerifyRulesModalSubmitInteractionHandler({} as Client).execute(interaction as unknown as ModalSubmitInteraction);
         expect(interaction.editReply).toHaveBeenCalledWith(expect.stringContaining('No rules changed'));
         expect(prompt.awaitMessageComponent).not.toHaveBeenCalled();
@@ -197,7 +197,7 @@ describe('verification configuration and bulk confirmations', () => {
             prefix: '$',
             verificationRules: previous,
         });
-        jest.mocked(AdminConfigCache.getConfig).mockImplementation((key) =>
+        jest.spyOn(AdminConfigCache, 'getConfig').mockImplementation((key) =>
             Promise.resolve(key === AdminConfigCache.FLAGS.VERIFY_OVERRIDE_PREVIEW ? String(preview) : allowed)
         );
         const update = jest.fn();
@@ -284,13 +284,12 @@ describe('verification configuration and bulk confirmations', () => {
         }
     });
 
-    it('warns about released roles even when a missing unverified role blocks sync', async () => {
-        jest.mocked(AdminConfigCache.getConfig).mockResolvedValue('false');
-        await GuildConfigModel.updateOne(
-            { guildId },
-            { $set: { 'verificationRules.unverified.roles': [{ id: 'gone', name: 'Waiting' }] } }
-        );
+    it('warns about released roles when an unverified role disappears between import and sync', async () => {
         const { interaction, prompt } = request('cleanup');
+        const { roles } = interaction.guild;
+        const atImport = roles.cache.clone();
+        atImport.set('gone', { id: 'gone', name: 'Waiting', editable: true });
+        roles.fetch.mockResolvedValueOnce(atImport);
         interaction.fields.getTextInputValue.mockReturnValue(JSON.stringify({ ...newRules, unverified: { roles: ['Waiting'] } }));
         const handler = new VerifyRulesModalSubmitInteractionHandler({} as Client);
         await handler.execute(interaction as unknown as ModalSubmitInteraction);
@@ -303,12 +302,14 @@ describe('verification configuration and bulk confirmations', () => {
         expect(interaction.guild.members.fetch).not.toHaveBeenCalled();
     });
 
-    it('leaves cached and saved rules intact when the owner disables unverified role edits', async () => {
-        jest.mocked(AdminConfigCache.getConfig).mockResolvedValue('false');
+    it('leaves cached and saved rules intact when an unverified role is missing on import', async () => {
         const { interaction, prompt } = request('sync');
-        interaction.fields.getTextInputValue.mockReturnValue(JSON.stringify({ ...newRules, unverified: { roles: ['Old'] } }));
+        interaction.fields.getTextInputValue.mockReturnValue(JSON.stringify({ ...newRules, unverified: { roles: ['Missing'] } }));
         const handler = new VerifyRulesModalSubmitInteractionHandler({} as Client);
         await handler.execute(interaction as unknown as ModalSubmitInteraction);
+        const description = interaction.editReply.mock.calls[0][0].embeds[0].toJSON().description;
+        expect(description).toContain('unverified roles');
+        expect(description).toContain('Missing');
         expect(prompt.awaitMessageComponent).not.toHaveBeenCalled();
         for (const refresh of [false, true]) {
             const config = await GuildConfigCache.fetchConfig(guildId, refresh);

@@ -123,7 +123,7 @@ Run `npm test -- --runInBand` and `npm run typecheck`. The domain tests use plai
 
 #### Unverified roles
 
-- The owner can check `enable-unverified-rules` with `/adminconfig view`. A missing value or `true` enables editing. An explicit `false` blocks changes to the list while leaving assignments and saved rules in place. No server needs to reimport just because the builder changed.
+- Every server can import and export unverified roles. Updates require **Manage Server** and **Manage Roles**. The old `enable-unverified-rules` setting has no effect. Existing rules stay in place until an admin submits an update.
 - Test a fresh import, a clear and an unverified-only ruleset. Check a join, sign-in and removal of the last qualifying override. Bulk sync skips unverified members, even when an admin chooses to remove old roles.
 
 #### Role synchronization

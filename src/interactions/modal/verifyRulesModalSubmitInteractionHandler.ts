@@ -5,7 +5,6 @@ import { ModalSubmitInteractionHandler } from './modalInteractionHandler';
 import GuildConfigModel from '#models/guildConfig.model';
 import { offerBulkSync } from '#commands/chat/verification/verifyall';
 import { parseRuleSet } from '#util/verificationRules';
-import { AdminConfigCache } from '#util/adminConfigCache';
 import { logger } from '#util/logger';
 import { releasedRoles } from '#services/guildRoleRules';
 import { roleMentions } from '#util/roleMessages';
@@ -31,11 +30,7 @@ export class VerifyRulesModalSubmitInteractionHandler implements ModalSubmitInte
         await interaction.deferReply();
 
         const { guild } = interaction;
-        const inputs = await Promise.all([
-            guild.roles.fetch(),
-            AdminConfigCache.getConfig(AdminConfigCache.FLAGS.ENABLE_UNVERIFIED_RULES, 'true'),
-            GuildConfigModel.findOne({ guildId: guild.id }),
-        ]).catch((error) => {
+        const inputs = await Promise.all([guild.roles.fetch(), GuildConfigModel.findOne({ guildId: guild.id })]).catch((error) => {
             logger.error(error, 'Could not load verification rule import settings');
             return null;
         });
@@ -44,13 +39,8 @@ export class VerifyRulesModalSubmitInteractionHandler implements ModalSubmitInte
             return;
         }
 
-        const [roles, flag, existing] = inputs;
-        const result = parseRuleSet(
-            interaction.fields.getTextInputValue('ruleStringInput'),
-            roles,
-            flag === 'true',
-            existing?.verificationRules
-        );
+        const [roles, existing] = inputs;
+        const result = parseRuleSet(interaction.fields.getTextInputValue('ruleStringInput'), roles, existing?.verificationRules);
         if (!result.success) {
             await interaction.editReply({
                 embeds: [new EmbedBuilder().setColor('Red').setTitle('Verification rule import failed').setDescription(result.error)],
