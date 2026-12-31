@@ -1,7 +1,5 @@
-import { codeBlock, EmbedBuilder, Guild, inlineCode, roleMention, User } from 'discord.js';
-import type { GuildConfig } from '#models/guildConfig.model';
+import { Guild, inlineCode, roleMention, User } from 'discord.js';
 import { VERIFICATION_GUIDE_URL } from './constants';
-import { serializeVerificationRules } from './verificationRules';
 import type { RolePreview, SyncProblem, assignAllRoles } from '#services/roleAssignmentService';
 
 export const verificationSetupHint = `Looking to enable verification? [Read the guide.](${VERIFICATION_GUIDE_URL})`;
@@ -137,17 +135,4 @@ export function syncSummary(summary: SyncSummary): string {
     if (!changed && !unchanged && !blocked && !failed) return 'There were no enabled servers to sync for this account.';
     const details = noMatch ? ` No verification rule matched in ${noMatch} server(s).` : '';
     return `Servers updated: ${changed}. Already current: ${unchanged}. Blocked: ${blocked}. Failed: ${failed}.${details}`;
-}
-
-export function verificationRulesMessage(config: GuildConfig) {
-    const status = config.enableVerification ? 'enabled.' : 'disabled. Enable it with `/config`.';
-    const intro = `Verification is ${status} [Create or modify a ruleset](https://sebot.sunnyzuo.com/).`;
-    const json = serializeVerificationRules(config.verificationRules);
-    const description = `${intro}\n${json ? codeBlock(json) : 'No verification rules are configured.'}`;
-    const embed = new EmbedBuilder().setColor('Blue').setTitle('Verification Rules').setFooter({ text: roleManagementNotice });
-    if (description.length <= 4096 && !json.includes('```')) return { embeds: [embed.setDescription(description)] };
-    return {
-        embeds: [embed.setDescription(`${intro}\nThe complete ruleset is attached as JSON.`)],
-        files: [{ attachment: Buffer.from(json), name: 'verification-rules.json' }],
-    };
 }

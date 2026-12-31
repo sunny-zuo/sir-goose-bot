@@ -42,20 +42,18 @@ export function parseRule(
     importedRule: VerificationRuleImportV2,
     guildRoles: Collection<Snowflake, Role>
 ): Result<VerificationRule, string> {
-    const copyPasteNote = 'Please ensure you are copy and pasting correctly from the [rule creation tool](https://sebot.sunnyzuo.com/).';
-
     if (!Array.isArray(importedRule?.roles) || importedRule.roles.length === 0) {
-        return { success: false, error: `No roles to be assigned are specified for this rule. ${copyPasteNote}` };
+        return { success: false, error: 'Choose at least one role.' };
     } else if (
         !importedRule.department ||
         !['string', 'number'].includes(typeof importedRule.department) ||
         !String(importedRule.department).trim()
     ) {
-        return { success: false, error: `The department to match with is missing from this rule. ${copyPasteNote}` };
+        return { success: false, error: 'Choose a department.' };
     } else if (!importedRule.match || !isDepartmentMatch(importedRule.match)) {
-        return { success: false, error: `The specified department match type is invalid. ${copyPasteNote}` };
+        return { success: false, error: 'Choose a valid department match.' };
     } else if (!importedRule.yearMatch || !isYearMatch(importedRule.yearMatch)) {
-        return { success: false, error: `The specified year match type is invalid. ${copyPasteNote}` };
+        return { success: false, error: 'Choose a valid year condition.' };
     }
 
     const roleParseResult = parseRoles(importedRule.roles, guildRoles);
@@ -71,19 +69,8 @@ export function parseRule(
     if (importedRule.yearMatch !== 'all') {
         const year: unknown = importedRule.year;
         const numYear = typeof year === 'number' || (typeof year === 'string' && year.trim()) ? Number(year) : NaN;
-        if (!Number.isFinite(numYear)) {
-            return {
-                success: false,
-                error: `The specified year to match is not a valid number. ${copyPasteNote}`,
-            };
-        } else if (!Number.isInteger(numYear)) {
-            return {
-                success: false,
-                error: `The specified year to match is not an integer. ${copyPasteNote}`,
-            };
-        } else {
-            parsedRule.year = numYear;
-        }
+        if (!Number.isSafeInteger(numYear)) return { success: false, error: 'Enter a whole number for the start year.' };
+        parsedRule.year = numYear;
     }
 
     return { success: true, value: parsedRule };
@@ -95,7 +82,7 @@ export function parseRuleSet(
     existing?: VerificationRules
 ): Result<{ rules: VerificationRules; managed: RoleRules['managed'] }, string> {
     let imported: VerificationImportV2;
-    const invalid = { success: false, error: 'Paste a valid version 2 ruleset from the verification rule builder.' } as const;
+    const invalid = { success: false, error: 'Use the complete JSON export from the rule builder.' } as const;
     try {
         imported = JSON.parse(text);
     } catch {
@@ -120,7 +107,7 @@ export function parseRuleSet(
     // Import the whole draft. The bot's compact export omits empty lists.
     if (imported.unverified?.roles.length) {
         const parsed = parseRoles(imported.unverified.roles, guildRoles);
-        if (!parsed.success) return { success: false, error: `I couldn’t save the unverified roles. ${parsed.error}` };
+        if (!parsed.success) return { success: false, error: `Check the unverified roles. ${parsed.error}` };
         rules.unverified = { roles: parsed.value };
     }
 

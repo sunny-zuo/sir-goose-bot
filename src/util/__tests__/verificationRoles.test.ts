@@ -55,7 +55,7 @@ describe('verification roles util', () => {
 
             expect(result.success).toBe(false);
             if (!result.success) {
-                expect(result.error).toBe('The same role name appears multiple times in the roles to be assigned from this rule.');
+                expect(result.error).toContain('only once');
             }
         });
 
@@ -67,7 +67,7 @@ describe('verification roles util', () => {
 
             expect(result.success).toBe(false);
             if (!result.success) {
-                expect(result.error).toBe('The same role name appears multiple times in the roles to be assigned from this rule.');
+                expect(result.error).toContain('only once');
             }
         });
 
@@ -79,9 +79,8 @@ describe('verification roles util', () => {
 
             expect(result.success).toBe(false);
             if (!result.success) {
-                expect(result.error).toBe(
-                    'The role "NonExistentRole" could not be found on this server. Please confirm the role exists, and then try again.'
-                );
+                expect(result.error).toContain('`NonExistentRole`');
+                expect(result.error).toContain('spelling');
             }
         });
 
@@ -96,9 +95,8 @@ describe('verification roles util', () => {
 
             expect(result.success).toBe(false);
             if (!result.success) {
-                expect(result.error).toBe(
-                    'I do not have permission to assign the "Admin" role. Make sure I have the `Manage Roles` permission and that my role is placed above all roles that you want to assign.'
-                );
+                expect(result.error).toContain('`Admin`');
+                expect(result.error).toContain('Manage Roles');
             }
         });
 
@@ -137,9 +135,8 @@ describe('verification roles util', () => {
 
             expect(result.success).toBe(false);
             if (!result.success) {
-                expect(result.error).toBe(
-                    'I do not have permission to assign the "Admin" role. Make sure I have the `Manage Roles` permission and that my role is placed above all roles that you want to assign.'
-                );
+                expect(result.error).toContain('`Admin`');
+                expect(result.error).toContain('Manage Roles');
             }
         });
 
@@ -151,9 +148,8 @@ describe('verification roles util', () => {
 
             expect(result.success).toBe(false);
             if (!result.success) {
-                expect(result.error).toBe(
-                    'The role "MissingRole1" could not be found on this server. Please confirm the role exists, and then try again.'
-                );
+                expect(result.error).toContain('`MissingRole1`');
+                expect(result.error).toContain('spelling');
             }
         });
     });

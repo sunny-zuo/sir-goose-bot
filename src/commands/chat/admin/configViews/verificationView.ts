@@ -14,7 +14,8 @@ import { Emojis, VERIFICATION_GUIDE_URL } from '#util/constants';
 import GuildConfigModel from '#models/guildConfig.model';
 import { canManageVerification } from '#util/verificationAccess';
 import { prepareRules } from '#src/verification/roles';
-import { describeProblem, roleManagementNotice, verificationRulesMessage } from '#util/roleMessages';
+import { describeProblem, roleManagementNotice } from '#util/roleMessages';
+import { showVerificationRules } from '#src/interactions/ruleImport/panel';
 
 export class VerificationView {
     static async render(interaction: MessageComponentInteraction, filter: (i: MessageComponentInteraction) => boolean): Promise<void> {
@@ -86,8 +87,7 @@ export class VerificationView {
                     break;
                 }
                 case 'configVerificationViewRules': {
-                    const refreshedConfig = await GuildConfigCache.fetchOrCreate(i.guildId!);
-                    await i.reply({ ...verificationRulesMessage(refreshedConfig), flags: MessageFlags.Ephemeral });
+                    await showVerificationRules(i);
                     break;
                 }
                 case 'configVerificationBack':

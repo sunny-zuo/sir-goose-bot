@@ -11,9 +11,38 @@ export interface GuildConfig {
     enablePins: boolean;
     enableVerification: boolean;
     verificationRules?: VerificationRules;
+    previousVerificationRules?: VerificationRules;
     createdAt?: Date;
     updatedAt?: Date;
 }
+
+const rulesSchema = {
+    baseYear: Number,
+    renameType: String,
+    forceRename: Boolean,
+    rules: [
+        {
+            roles: [
+                {
+                    name: String,
+                    id: String,
+                },
+            ],
+            department: String,
+            matchType: String,
+            yearMatch: String,
+            year: Number,
+        },
+    ],
+    unverified: {
+        roles: [
+            {
+                name: String,
+                id: String,
+            },
+        ],
+    },
+};
 
 const guildConfigSchema = new Schema<GuildConfig>(
     {
@@ -23,33 +52,8 @@ const guildConfigSchema = new Schema<GuildConfig>(
         modlogChannelId: { type: String, trim: true },
         enablePins: { type: Boolean, default: false },
         enableVerification: { type: Boolean, default: false },
-        verificationRules: {
-            baseYear: Number,
-            renameType: String,
-            forceRename: Boolean,
-            rules: [
-                {
-                    roles: [
-                        {
-                            name: String,
-                            id: String,
-                        },
-                    ],
-                    department: String,
-                    matchType: String,
-                    yearMatch: String,
-                    year: Number,
-                },
-            ],
-            unverified: {
-                roles: [
-                    {
-                        name: String,
-                        id: String,
-                    },
-                ],
-            },
-        },
+        verificationRules: rulesSchema,
+        previousVerificationRules: { type: new Schema(rulesSchema, { _id: false }) },
     },
     {
         timestamps: true,

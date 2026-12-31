@@ -53,25 +53,27 @@ You need **Manage Server** and **Manage Roles** across the server. Only you can 
 
 ### Changing rules
 
-1. Open `/verifyrules` or **View Rules** in `/config`. Import the complete JSON into the [rule builder](https://sebot.sunnyzuo.com/). Use unique Discord role names. Sir Goose tracks the roles by ID after import.
+1. Open `/verifyrules` or **View Rules** in `/config`. For a new server, create the roles in Discord first. Give each a unique name. Use **Next** and **Prev** to browse longer lists. To edit existing rules, use **Show JSON** or download the attached file and import it into the [rule builder](https://sebot.sunnyzuo.com/).
 2. Find a department by program, abbreviation or code. **Starts with** lets you choose or type a prefix. For example, `ENG/` covers Engineering except Software Engineering, which uses `VPA/Software Engineering`. **Contains** looks for text anywhere in the department code. Check a department and start year with **Test rules**.
 3. Put specific rules first. Select the copy icon next to Edit to make a variation. **Add copy** inserts it above the original. Drag rows to reorder them, or use the six dots to enter a position or move with the arrow keys. On a touchscreen, hold a row before dragging or drag the dots directly. **Skipped** means earlier rules cover every possible match. Select a rule number in that warning to see the earlier rule.
 4. Set **Unverified roles** for people who join or sync before verifying. You can use them without any verified rules. When someone verifies, Sir Goose removes these roles unless their first matching rule also grants them. Unrelated roles stay untouched.
-5. Export and paste the JSON in `/verifyrules` → **Update Rules**. This replaces all rules, including unverified roles. Both a missing `unverified` section and `"unverified":{"roles":[]}` clear that list. Include at least one verified rule or unverified role. The bot preserves nickname settings.
+5. Export from the builder and choose **Update Rules**. Paste up to 4,000 characters or upload one `.json` file up to 64 KB. Include at least one verified rule or unverified role.
+6. Review the changes privately. **Simulated roles for @member** starts with your account and shows what a normal sync would add or remove. Once verification is on, **Test with another member** shows someone else’s matching rule and expected roles. The selected member stays visible as you page through changes. A match can tell you about their program or start year. **Cancel** or let the preview expire after ten minutes to leave everything as it was.
+7. **Save rules** replaces the entire ruleset, including unverified roles. A missing `unverified` section or an empty list clears those roles from the rules. Sir Goose keeps nickname settings and tracks roles by ID. If verification is off, choose **Enable verification** after saving or turn it on later in `/config` → **Verification**. Choose **Sync now** separately to update existing members.
 
 The builder restores the last saved draft on refresh when the browser allows session storage. **Undo** (Ctrl/Cmd+Z) reverses up to 20 changes, including imports. Refreshing clears undo history and unsaved form input.
 
-The builder can open and download JSON files. Discord's **Update Rules** field takes pasted text up to 4,000 characters.
+To go back, open `/verifyrules` → **Restore previous**, review the changes and choose **Restore rules**. Sir Goose keeps one previous ruleset. Repairing a deleted or inaccessible role preserves the last usable backup. A renamed role keeps its ID, but a deleted role must be replaced in the builder. If members’ roles have already changed, review the sync options below.
 
 ### Syncing roles after a change
 
-- **Sync now** applies the new rules to verified members and adds missing roles to unverified members. **Skip** leaves roles alone until each member next syncs.
+- **Sync now** applies the new rules to verified members and adds missing roles to unverified members. **Done** after saving or **Skip** in `/verifyall` leaves roles alone until each member next syncs.
 - Removing a role's last reference releases that role. Existing holders keep it by default, which can preserve access. Check the roles listed when you save, even if you were repairing a broken rule or the new settings prevent a sync.
 - When offered, **Sync and remove old roles** also removes every listed released role from verified members, including manual grants. This option is only available at import time when the entire list fits and Sir Goose can manage it. A later `/verifyall` only manages the current list.
 - A prompt to replace a role by name shows both IDs. Confirm only if the new role should take over every reference to the previous role. A renamed, deleted or ambiguous role requires a fresh review.
 - Disabled verification, empty or invalid rules, missing or unmanageable roles, failed lookups, active bans and incomplete linked profiles without a complete override prevent role updates. Bot accounts are skipped.
 - If a rule is invalid, check the indicated rule number in `/verifyrules`. A missing role appears by saved name and ID. Replace it in the rules. For a role that still exists, check **Manage Roles** and place Sir Goose above that role.
-- The progress bar counts members processed, including skips. The public result reports how many were updated, already up to date or failed. If there were failures, the admin who confirmed the sync gets a private follow-up with up to three members and their errors. It excludes blocked and skipped members. If the private reply expires, the details stay out of the channel.
+- The progress bar counts members processed, including skips. Results show how many were updated, already up to date or failed. Progress after an import is private. Progress from `/verifyall` is public. If there were failures, the admin who confirmed the sync gets a private follow-up with up to three members and their errors. It excludes blocked and skipped members. If the private reply expires, the details stay out of the channel.
 - Sir Goose retries a failed member lookup once before writing roles. If a write fails, it stops on that role for that member. Check **Manage Roles** and move the Sir Goose role above the affected role before trying again. Review old roles separately if a cleanup was interrupted.
 - If an override is deleted but the role update fails, check the member’s roles manually. `/verifyall` cannot remove stale access from an unverified member.
 - The moderation log can include the banned Discord ID when a different account uses the same Waterloo identity. The member-facing reply keeps the other account private.
@@ -131,9 +133,14 @@ Run `npm test -- --runInBand` and `npm run typecheck`. The domain tests use plai
 - In a test server, try the slash commands and member menus. Check the rule number, cancellation, a changed preview and a moderator losing **Manage Roles** before confirmation. Confirm a sync affects only the selected member in that server.
 - Open **Create override** from a check. Try a partial override, a multi-member preview, **Edit** and deletion. Check that only the bot owner can use `/globaloverride`.
 
+#### Rule imports
+
+- The existing command, posted buttons and older paste form still work. A new command deployment is unnecessary. Check a small paste, a file over 4,000 characters, cancellation, stale settings and restoration on a test server.
+- [The upload reader](../src/interactions/ruleImport/input.ts) accepts a Discord attachment only, rejects redirects and limits both the reported and streamed size to 64 KiB. [The import service](../src/services/ruleImport.ts) checks the same text against fresh server roles on confirmation. Restoration checks stored role IDs directly. A save records the previous rules in the same server document only if Sir Goose can still apply them.
+
 #### Unverified roles
 
-- Every server can import and export unverified roles. Updates require **Manage Server** and **Manage Roles**. The old `enable-unverified-rules` setting has no effect. Existing rules stay in place until an admin submits an update.
+- Every server can import and export unverified roles. Updates require **Manage Server** and **Manage Roles**. The old `enable-unverified-rules` setting has no effect. Existing rules stay in place until an admin saves an update.
 - Test a fresh import, a clear and an unverified-only ruleset. Check a join, sign-in and removal of the last qualifying override. Verify that bulk cleanup adds missing unverified roles and preserves manual grants for unverified members.
 - The owner can run `/deploy global` to refresh the description of `/verifyall`. The existing command works with the updated bot.
 

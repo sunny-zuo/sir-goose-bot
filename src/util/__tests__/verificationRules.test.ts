@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { VerificationDepartmentList, type VerificationImportV2, type VerificationRules } from '#types/Verification';
-import { verificationRulesMessage } from '../roleMessages';
-import { Collection, Role } from 'discord.js';
+import { verificationRulesMessage } from '#src/interactions/ruleImport/panel';
+import { codeBlock, Collection, Role } from 'discord.js';
 import { parseRuleSet, serializeVerificationRules } from '../verificationRules';
 
 const student = { id: 'student', name: 'Student' };
@@ -23,6 +23,20 @@ it('round-trips a legacy base year and unverified role without clearing nickname
             rules: { forceRename: true, rules: [{ year: 2023, roles: [student] }], unverified: stored.unverified },
         },
     });
+});
+
+it('only imports rule fields, ignoring supplied IDs, server settings and nickname options', () => {
+    const text = JSON.stringify({
+        ...input,
+        guildId: 'other',
+        enableVerification: true,
+        forceRename: false,
+        renameType: 'FULL_NAME',
+        rules: [{ ...input.rules[0], roleIds: ['unexpected'], id: 'unexpected' }],
+    });
+    const result = parseRuleSet(text, roles, stored);
+    expect(result).toEqual(parseRuleSet(JSON.stringify(input), roles, stored));
+    expect(result).toMatchObject({ success: true, value: { rules: { forceRename: true, rules: [{ roles: [student] }] } } });
 });
 
 it('clears unverified roles when the list is omitted or empty without mutating the previous rules', () => {
@@ -79,18 +93,32 @@ it.each([input, { v: 2, rules: [], unverified: { roles: ['Student'] } }])(
     }
 );
 
-it('keeps the full JSON available even if a valid modal submission would overflow a Discord embed', () => {
+it('collapses copyable exports and attaches the full file when it would overflow the panel', () => {
     const rule = { ...stored.rules[0], yearMatch: 'all' };
     const verificationRules = { baseYear: -1, rules: Array(51).fill(rule) };
     const json = serializeVerificationRules(verificationRules);
     expect(json.length).toBeLessThanOrEqual(4000);
     const config = { guildId: 'guild', prefix: '$', enableModlog: false, enablePins: false, enableVerification: false, verificationRules };
     const message = verificationRulesMessage(config);
-    expect(message.embeds[0].toJSON().description).toContain('attached');
+    expect(message.footer[0].toJSON()).toMatchObject({ file: { url: 'attachment://verification-rules.json' } });
     expect(message.files?.[0].attachment.toString()).toBe(json);
     const short = verificationRulesMessage({ ...config, verificationRules: stored });
-    expect(short.embeds[0].toJSON().description).toContain(serializeVerificationRules(stored));
+    expect(short.footer[0].toJSON()).toMatchObject({
+        items: [{ components: [{ content: expect.stringContaining(serializeVerificationRules(stored)) }] }],
+    });
     expect(short.files).toBeUndefined();
+});
+
+it('uses an attachment when the JSON fits on the first page but overflows a later page', () => {
+    const rule = { ...stored.rules[0], yearMatch: 'all' };
+    const long = { ...rule, department: 'x'.repeat(1100), matchType: 'contains' };
+    const verificationRules = { baseYear: -1, rules: [...Array(23).fill(rule), long] };
+    const json = serializeVerificationRules(verificationRules);
+    const config = { guildId: 'guild', prefix: '$', enableModlog: false, enablePins: false, enableVerification: true, verificationRules };
+    const { pages, files } = verificationRulesMessage(config);
+    expect(pages[0].toJSON().content.length + codeBlock(json).length).toBeLessThan(4000);
+    expect(pages.at(-1)!.toJSON().content.length + codeBlock(json).length).toBeGreaterThan(4000);
+    expect(files?.[0].attachment.toString()).toBe(json);
 });
 
 it('does not convert a missing legacy year into an explicit -1 on export', () => {
