@@ -24,14 +24,15 @@ function showRoles(list, roles = []) {
 function showServer({ server, status, roles, title, message }) {
     const row = document.createElement('section');
     append(row, 'h2', server);
-    if (status === 'ready') {
-        showRoles(append(row, 'ul'), roles);
-        servers.append(row);
-    } else {
+    if (status === 'notice') {
         append(row, 'strong', title);
         append(row, 'p', message);
         servers.prepend(row);
+        return;
     }
+    if (status === 'no-match') append(row, 'p', title);
+    else showRoles(append(row, 'ul'), roles);
+    servers.append(row);
 }
 
 function render(view) {

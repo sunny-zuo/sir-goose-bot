@@ -23,7 +23,7 @@ If Sir Goose can't send you a DM, your **Verify** button appears in a private re
 
 After sign-in, the result page shows the server you started from first. Expand **Other servers** to see your roles elsewhere. If you started in a DM, the list opens automatically. Keep the result link private. It shows server and role names for five minutes.
 
-If a role update fails, your Waterloo account stays linked. Run `/verify` in that server to try again. **Check roles** repeats the check in Discord. Use **Sign in again** or `/reverify` to refresh your Waterloo profile, even when overrides apply. An incomplete response from Microsoft leaves your previous profile and roles intact.
+If a role update fails, your Waterloo account stays linked. Run `/verify` in that server to try again. **Check roles** repeats the check in Discord. Use **Sign in with Waterloo** or `/reverify` to link or refresh your Waterloo profile, even when overrides apply. An incomplete response from Microsoft leaves your previous profile and roles intact.
 
 ### Example
 

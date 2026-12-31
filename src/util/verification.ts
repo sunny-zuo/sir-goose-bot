@@ -31,7 +31,7 @@ function verificationResponse(url: string, isReverify: boolean) {
             [
                 'Select **Verify** and sign in to Microsoft with your Waterloo account.',
                 isReverify
-                    ? 'This replaces your linked profile and checks your roles again across servers.'
+                    ? 'This replaces any previously linked Waterloo profile and checks your roles across servers.'
                     : 'Sir Goose uses your Waterloo profile to check which roles you get in each server.',
                 '**Keep this link private.** Only use a link you requested yourself.',
             ].join('\n\n')
@@ -119,7 +119,10 @@ async function syncOrRequestLink(client: Client, interaction: VerificationIntera
         }
     }
     actions.addComponents(
-        new ButtonBuilder().setCustomId('requestVerificationLink|reverify').setLabel('Sign in again').setStyle(ButtonStyle.Secondary)
+        new ButtonBuilder()
+            .setCustomId('requestVerificationLink|reverify')
+            .setLabel('Sign in with Waterloo')
+            .setStyle(ButtonStyle.Secondary)
     );
     await interaction.editReply({ embeds: [embed], components: [actions] });
 }

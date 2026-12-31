@@ -4,7 +4,7 @@ import { assignAllRoles, type ServerRoleUpdate, type SyncProblem } from '#servic
 import { logger } from '#util/logger';
 
 type RoleResult = {
-    status: 'ready' | 'notice';
+    status: 'ready' | 'no-match' | 'notice';
     title: string;
     message: string;
     server?: string;
@@ -12,7 +12,7 @@ type RoleResult = {
 };
 
 const noMatch: RoleResult = {
-    status: 'notice',
+    status: 'no-match',
     title: 'No matching roles',
     message: 'No roles matched your Waterloo profile. If you expected a role, ask a server admin to check the verification rules.',
 };
@@ -77,27 +77,20 @@ function failureMessage(error: SyncProblem['error']): RoleResult {
 }
 
 // With no starting server the main message summarizes the whole list.
-function directMessageResult(summary: Awaited<ReturnType<typeof assignAllRoles>>): RoleResult {
-    if (summary.failed || summary.blocked) {
-        if (!summary.affectedServers.length) return checkFailed;
-        return { status: 'notice', title: 'Some roles need attention', message: 'Check the servers below to see what to do next.' };
-    }
-    const checked = summary.changed + summary.unchanged;
-    if (!checked) {
+function directMessageResult({ servers, missedServer }: Receipt): RoleResult {
+    if (!servers.length) {
+        if (missedServer) return checkFailed;
         return {
             status: 'notice',
             title: 'No servers to update',
             message: 'When you join a server that uses Sir Goose, run /verify there to check your roles.',
         };
     }
-    if (summary.noMatch === checked) return noMatch;
-    return {
-        status: 'ready',
-        title: 'You’re verified!',
-        message: summary.noMatch
-            ? 'Some servers had no matching roles. Run /verify in a server to check your roles there.'
-            : 'Your verification roles are up to date. You can return to Discord.',
-    };
+    if (servers.some((server) => server.status === 'notice')) {
+        return { status: 'notice', title: 'Some roles need attention', message: 'Check the servers below to see what to do next.' };
+    }
+    if (servers.every((server) => server.status === 'no-match')) return noMatch;
+    return { status: 'ready', title: 'You’re verified!', message: 'Your roles are listed below. You can return to Discord.' };
 }
 
 // These read-only results live in this bot process. A restart or expiry falls back
@@ -120,7 +113,7 @@ export function startRoleCheck(client: Client, discordId: string, requestedGuild
     setTimeout(() => receipts.delete(key), lifetime).unref();
 
     // The redirect is immediate. Polls only read the receipt, never restart the check.
-    assignAllRoles(client, discordId, {
+    void assignAllRoles(client, discordId, {
         firstGuildId: requestedGuildId,
         onResult(guildId, update) {
             if (guildId === requestedGuildId) receipt.main = serverResult(update);
@@ -128,15 +121,13 @@ export function startRoleCheck(client: Client, discordId: string, requestedGuild
             else if ('error' in update && update.error === 'lookup-failed') receipt.missedServer = true;
         },
     })
-        .then((summary) => {
-            receipt.main ??= requestedGuildId ? checkFailed : directMessageResult(summary);
-            receipt.finished = true;
-        })
         .catch((error: unknown) => {
-            receipt.finished = true;
-            receipt.missedServer = !!receipt.main;
-            receipt.main ??= checkFailed;
+            receipt.missedServer = true;
             logger.error({ error: error instanceof Error ? error.name : 'Unknown error' }, 'Could not update roles after account linking');
+        })
+        .finally(() => {
+            receipt.main ??= requestedGuildId ? checkFailed : directMessageResult(receipt);
+            receipt.finished = true;
         });
     return `/verified#${key}`;
 }

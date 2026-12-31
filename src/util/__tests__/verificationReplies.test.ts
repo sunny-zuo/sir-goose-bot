@@ -252,7 +252,7 @@ describe('verification link delivery', () => {
         expect(next.response().description).toContain('<@&123>');
         expect(UserModel.updateOne).not.toHaveBeenCalled();
         const signIn = next.editReply.mock.calls[0][0].components[0].toJSON().components[1];
-        expect(signIn.label).toBe('Sign in again');
+        expect(signIn.label).toBe('Sign in with Waterloo');
         const [id, action] = signIn.custom_id.split('|');
         const repeated = request();
         await buttons.get(id)!.execute(repeated.interaction as unknown as ButtonInteraction, action);
