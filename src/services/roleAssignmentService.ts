@@ -37,12 +37,13 @@ type PreparedMember = {
 type SyncRequest =
     | { kind: 'sync' | 'verify' }
     | { kind: 'create-override' | 'delete-override'; approved: RolePlan }
+    | { kind: 'admin-sync'; approved: RolePlan; requestedBy: Snowflake }
     | { kind: 'bulk'; revision: number | undefined; cleanup: readonly RoleData[] };
 
 async function prepareMember(
     guild: Guild,
     userId: string,
-    request: SyncRequest | { kind: 'preview'; change?: GuildOverrideChange },
+    request: SyncRequest | { kind: 'preview'; change?: GuildOverrideChange } | { kind: 'admin-preview' },
     forceRefresh = false
 ): Promise<ResultSuccess<PreparedMember> | SyncProblem> {
     try {
@@ -85,15 +86,18 @@ async function prepareMember(
         }
 
         // An admin may have edited the rules while this request waited on Discord or Mongo.
-        const config = await GuildConfigCache.fetchConfig(guild.id);
+        const adminSync = request.kind === 'admin-preview' || request.kind === 'admin-sync';
+        // The returned role list excludes deleted roles that can linger in the cache.
+        const available = adminSync ? await guild.roles.fetch() : guild.roles.cache;
+        const config = await GuildConfigCache.fetchConfig(guild.id, adminSync);
         if (bulk && config.updatedAt?.getTime() !== bulk.revision) return { success: false, error: 'settings-changed' };
-        const rules = guildRoleRules(config, guild.roles.cache, { cleanup: bulk?.cleanup, unverified: identity.kind === 'unverified' });
+        const rules = guildRoleRules(config, available, { cleanup: bulk?.cleanup, unverified: identity.kind === 'unverified' });
         if (!rules.success) return rules;
         const plan = calculateRolePlan({
             identity,
             rules: rules.value,
             currentRoleIds: new Set(member.roles.cache.keys()),
-            mode: bulk ? 'bulk' : 'individual',
+            unverifiedMode: bulk || adminSync ? 'add-only' : 'reconcile',
         });
         return {
             success: true,
@@ -112,6 +116,14 @@ export async function previewGuildRoles(guild: Guild, userId: string, change?: G
     await activeSyncs.get(`${guild.id}:${userId}`);
     const prepared = await prepareMember(guild, userId, { kind: 'preview', change });
     return prepared.success ? { success: true, value: prepared.value.plan } : prepared;
+}
+
+export async function previewAdminSync(guild: Guild, userId: string) {
+    await activeSyncs.get(`${guild.id}:${userId}`);
+    const prepared = await prepareMember(guild, userId, { kind: 'admin-preview' });
+    if (!prepared.success) return prepared;
+    const { plan, overrideCreator } = prepared.value;
+    return { success: true, value: plan, hasGuildOverride: Boolean(overrideCreator) } as const;
 }
 
 // Serialize the entire read/plan/write sequence for one membership. Other members
@@ -155,7 +167,8 @@ async function syncMember(guild: Guild, userId: string, request: SyncRequest, qu
         }
         return { success: false, error: 'plan-changed' };
     }
-    const failure = await applyRoleChanges(member, plan);
+    const reason = request.kind === 'admin-sync' ? `Sync verification roles requested by ${request.requestedBy}` : undefined;
+    const failure = await applyRoleChanges(member, plan, reason);
     if (failure) {
         if (log) {
             const reason = `Could not sync ${member}. ${describeProblem(failure)}`;
@@ -164,6 +177,8 @@ async function syncMember(guild: Guild, userId: string, request: SyncRequest, qu
         return failure;
     }
 
+    // The admin approved role changes only. Do not apply profile names.
+    if (request.kind === 'admin-sync') return { success: true, value: { ...plan, nicknameChanged: false } };
     const nicknameChanged = await updateNickname(prepared.value).catch((error) => {
         logger.warn(error, 'Roles synced but nickname update failed');
         return false;
@@ -174,12 +189,16 @@ async function syncMember(guild: Guild, userId: string, request: SyncRequest, qu
 
 // Passing an array to discord.js replaces the entire role set. Single-ID writes
 // preserve unrelated grants. Stop at the first failure and name that operation.
-async function applyRoleChanges(member: GuildMember, plan: Pick<RolePlan, 'add' | 'remove'>): Promise<WriteFailure | undefined> {
+async function applyRoleChanges(
+    member: GuildMember,
+    plan: Pick<RolePlan, 'add' | 'remove'>,
+    reason = 'Sync verification roles'
+): Promise<WriteFailure | undefined> {
     let applied = 0;
     for (const action of ['remove', 'add'] as const) {
         for (const roleId of plan[action]) {
             try {
-                await member.roles[action](roleId, 'Sync verification roles');
+                await member.roles[action](roleId, reason);
                 applied++;
             } catch (error) {
                 const failure: WriteFailure = { success: false, error: applied ? 'partial-update' : 'update-failed', action, roleId };

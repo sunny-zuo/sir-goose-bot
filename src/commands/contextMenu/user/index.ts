@@ -1,3 +1,4 @@
 import { CreateVerificationOverride } from './createVerificationOverride';
+import { CheckVerification } from './checkVerification';
 
-export default [CreateVerificationOverride];
+export default [CheckVerification, CreateVerificationOverride];

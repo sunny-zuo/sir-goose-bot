@@ -1,9 +1,6 @@
 import { Snowflake } from 'discord.js';
 
-enum RenameType {
-    FULL_NAME = 'FULL_NAME',
-    FIRST_NAME = 'FIRST_NAME',
-}
+type RenameType = 'FULL_NAME' | 'FIRST_NAME';
 
 export interface VerificationRules {
     baseYear: number;

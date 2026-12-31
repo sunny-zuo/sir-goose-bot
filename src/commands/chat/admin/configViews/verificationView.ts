@@ -10,11 +10,11 @@ import {
 } from 'discord.js';
 import { GuildConfigCache } from '#util/guildConfigCache';
 import { OverviewView } from './overviewView';
-import { Emojis, VERIFICATION_ADMIN_PERMISSIONS, VERIFICATION_GUIDE_URL } from '#util/constants';
+import { Emojis, VERIFICATION_GUIDE_URL } from '#util/constants';
 import GuildConfigModel from '#models/guildConfig.model';
+import { canManageVerification } from '#util/verificationAccess';
 import { prepareRules } from '#src/verification/roles';
 import { describeProblem, roleManagementNotice, verificationRulesMessage } from '#util/roleMessages';
-import { overridesAvailable } from '#commands/chat/verification/verifyOverrideFlows/verifyOverrideAccess';
 
 export class VerificationView {
     static async render(interaction: MessageComponentInteraction, filter: (i: MessageComponentInteraction) => boolean): Promise<void> {
@@ -22,8 +22,9 @@ export class VerificationView {
         const rules = prepareRules(config.verificationRules);
         const state = config.enableVerification ? `${Emojis.GreenCheck} ${bold('enabled')}` : `${Emojis.RedCross} ${bold('disabled')}`;
         const summary = rules.success ? `Managed verification roles: ${rules.value.managed.size}.` : describeProblem(rules);
-        const showOverrides = config.enableVerification && (await overridesAvailable(config.guildId).catch(() => false));
-        const hint = showOverrides ? '\n\nUse `/verifyoverride` to change a member’s department or entrance year in this server.' : '';
+        const hint = config.enableVerification
+            ? '\n\nUse `/verifycheck` to review roles or `/verifyoverride` to change a member’s department or entrance year.'
+            : '';
 
         const embed = new EmbedBuilder()
             .setTitle('Verification Configuration')
@@ -66,7 +67,7 @@ export class VerificationView {
             switch (i.customId) {
                 case 'configVerificationEnable':
                 case 'configVerificationDisable': {
-                    if (!i.memberPermissions?.has(VERIFICATION_ADMIN_PERMISSIONS)) {
+                    if (!canManageVerification(i)) {
                         await i.reply({
                             content: 'You need Manage Server and Manage Roles to change verification.',
                             flags: MessageFlags.Ephemeral,

@@ -2,7 +2,6 @@ import { ComponentType, MessageFlags, PermissionFlagsBits, PermissionsBitField }
 import type { ChatInputCommandInteraction, CommandInteractionOptionResolver, UserContextMenuCommandInteraction } from 'discord.js';
 import type Client from '#src/Client';
 import { CreateVerificationOverride } from '#commands/contextMenu/user/createVerificationOverride';
-import { AdminConfigCache, FLAGS } from '#util/adminConfigCache';
 import { GuildConfigCache } from '#util/guildConfigCache';
 import { VERIFICATION_ADMIN_PERMISSIONS } from '#util/constants';
 import { VerifyOverride } from './verifyoverride';
@@ -49,7 +48,6 @@ beforeEach(() => {
         enablePins: false,
         prefix: '$',
     });
-    jest.spyOn(AdminConfigCache, 'getConfig').mockResolvedValue('false');
 });
 afterEach(() => jest.restoreAllMocks());
 
@@ -59,30 +57,10 @@ describe.each(['slash command', 'member menu'])('override access via the %s', (e
             ? slash(interaction)
             : new CreateVerificationOverride({} as Client).execute(interaction as unknown as UserContextMenuCommandInteraction);
 
-    it.each([
-        { enabled: false, preview: false, allowed: '', error: 'Verification is not enabled' },
-        { enabled: true, preview: true, allowed: '1234, 23', error: 'private preview' },
-        { enabled: true, preview: true, allowed: '456, 123 ,', error: null },
-        { enabled: true, preview: false, allowed: '', error: null },
-    ])('checks eligibility before opening a prefilled form with %j', async ({ enabled, preview, allowed, error }) => {
+    it('opens a prefilled form on verification-enabled servers', async () => {
         const interaction = request();
-        jest.mocked(GuildConfigCache.fetchConfig).mockResolvedValue({
-            guildId: guild.id,
-            enableVerification: enabled,
-            enableModlog: false,
-            enablePins: false,
-            prefix: '$',
-        });
-        jest.mocked(AdminConfigCache.getConfig).mockImplementation((key) =>
-            Promise.resolve(key === FLAGS.VERIFY_OVERRIDE_PREVIEW ? String(preview) : allowed)
-        );
         await run(interaction);
         expect(interaction.deferReply).not.toHaveBeenCalled();
-        if (error) {
-            expect(interaction.reply).toHaveBeenCalledWith({ content: expect.stringContaining(error), flags: MessageFlags.Ephemeral });
-            expect(interaction.showModal).not.toHaveBeenCalled();
-            return;
-        }
         expect(interaction.showModal).toHaveBeenCalledTimes(1);
         expect(interaction.showModal.mock.calls[0][0].toJSON()).toMatchObject({
             custom_id: 'verifyOverrideCreate',
@@ -107,6 +85,18 @@ describe.each(['slash command', 'member menu'])('override access via the %s', (e
                 },
             ],
         });
+    });
+
+    it('refuses to open the form when verification is disabled', async () => {
+        const config = await GuildConfigCache.fetchConfig(guild.id);
+        jest.mocked(GuildConfigCache.fetchConfig).mockResolvedValue({ ...config, enableVerification: false });
+        const interaction = request();
+        await run(interaction);
+        expect(interaction.reply).toHaveBeenCalledWith({
+            content: expect.stringContaining('Verification is not enabled'),
+            flags: MessageFlags.Ephemeral,
+        });
+        expect(interaction.showModal).not.toHaveBeenCalled();
     });
 
     it.each(['missing', 'channel only', 'no Manage Server'])('blocks insufficient server permissions (%s)', async (context) => {
@@ -148,8 +138,8 @@ it.each([{ department: 'x'.repeat(101) }, { year: 2024.5 }, { year: 1999 }])(
     }
 );
 
-it('fails closed if the rollout flag could not be loaded', async () => {
-    jest.mocked(AdminConfigCache.getConfig).mockRejectedValueOnce(new Error('offline'));
+it('fails closed if the server settings could not be loaded', async () => {
+    jest.mocked(GuildConfigCache.fetchConfig).mockRejectedValueOnce(new Error('offline'));
     const interaction = request();
     await slash(interaction);
     expect(interaction.reply).toHaveBeenCalledWith({ content: expect.stringContaining('try again'), flags: MessageFlags.Ephemeral });

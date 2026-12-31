@@ -41,7 +41,7 @@ it('still accepts /verify in DMs', async () => {
     expect(await new Verify(client).checkCommandPermissions(commandInteraction('student', 'dm'))).toBe(true);
 });
 
-it('tells the owner if a reload could not read the rollout flags', async () => {
+it('tells the owner if a reload could not read the admin settings', async () => {
     jest.spyOn(GuildConfigCache, 'reloadCache').mockResolvedValue(undefined);
     jest.spyOn(AdminConfigCache, 'reloadCache').mockRejectedValue(new Error('offline'));
     const interaction = { deferReply: jest.fn(), editReply: jest.fn() };

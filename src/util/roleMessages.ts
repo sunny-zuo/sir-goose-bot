@@ -87,7 +87,7 @@ export function overrideDetails(department: string | undefined, entranceYear: nu
     return `Department: ${inlineCode(department ?? 'Unchanged')}\nEntrance year: ${inlineCode(entranceYear?.toString() ?? 'Unchanged')}`;
 }
 
-export function overrideRoleChanges(guild: Guild, changes: { user?: User; preview: RolePreview }[], limit: number) {
+export function roleChangePreview(guild: Guild, changes: { user?: User; preview: RolePreview }[], limit: number) {
     const text = changes.map(({ user, preview }) => (user ? `${user} — ` : '') + describePlan(preview, roleMention)).join('\n');
     if (text.length <= limit) return { text };
 

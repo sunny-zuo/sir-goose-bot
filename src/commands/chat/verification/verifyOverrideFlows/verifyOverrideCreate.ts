@@ -1,6 +1,6 @@
 import { ButtonBuilder, EmbedBuilder, ButtonStyle, ButtonInteraction, Guild, ModalSubmitInteraction } from 'discord.js';
 import { assignGuildRoles, previewGuildRoles, RolePreview } from '#services/roleAssignmentService';
-import { describeProblem, overrideDetails, overrideRoleChanges } from '#util/roleMessages';
+import { describeProblem, overrideDetails, roleChangePreview } from '#util/roleMessages';
 import { logger } from '#util/logger';
 import { OverrideScope } from '#models/verificationOverride.model';
 import { createOverrides } from '#services/verificationOverrides';
@@ -55,7 +55,7 @@ async function reviewPrompt(guild: Guild, draft: OverrideDraft) {
 
     const details = overrideDetails(values.department, values.entranceYear);
     const changes = plans.map((preview, index) => ({ user: users[index], preview }));
-    const { text, files } = overrideRoleChanges(guild, changes, 4096 - details.length - 2);
+    const { text, files } = roleChangePreview(guild, changes, 4096 - details.length - 2);
     const embed = new EmbedBuilder()
         .setColor('Orange')
         .setTitle('Review server override')

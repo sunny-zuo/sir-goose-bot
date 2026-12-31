@@ -1,6 +1,6 @@
 import { ChatInputCommandInteraction, ButtonBuilder, EmbedBuilder, ButtonStyle, User, ButtonInteraction, Guild } from 'discord.js';
 import { assignGuildRoles, previewGuildRoles, RolePreview } from '#services/roleAssignmentService';
-import { describeProblem, overrideDetails, overrideRoleChanges, roleMentions } from '#util/roleMessages';
+import { describeProblem, overrideDetails, roleChangePreview, roleMentions } from '#util/roleMessages';
 import { OverrideScope } from '#models/verificationOverride.model';
 import { deleteOverride, findActiveOverride } from '#services/verificationOverrides';
 import { isDeepStrictEqual } from 'node:util';
@@ -28,7 +28,7 @@ export async function handleDeleteOverride(
             return;
         }
 
-        const { text, files } = overrideRoleChanges(guild, [{ preview }], 1024);
+        const { text, files } = roleChangePreview(guild, [{ preview }], 1024);
         const embed = new EmbedBuilder()
             .setColor('Orange')
             .setTitle('Delete server override?')

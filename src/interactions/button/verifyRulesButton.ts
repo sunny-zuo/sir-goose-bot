@@ -1,4 +1,4 @@
-import { VERIFICATION_ADMIN_PERMISSIONS } from '#util/constants';
+import { canManageVerification } from '#util/verificationAccess';
 import { ButtonInteraction, LabelBuilder, EmbedBuilder, MessageFlags, ModalBuilder, TextInputBuilder, TextInputStyle } from 'discord.js';
 import { ButtonInteractionHandler } from './buttonInteractionHandler';
 import { Cooldown } from '#util/cooldown';
@@ -15,10 +15,7 @@ export class VerifyRulesButton implements ButtonInteractionHandler {
     }
 
     async execute(interaction: ButtonInteraction): Promise<void> {
-        if (!interaction.inCachedGuild()) return;
-        const member = interaction.member;
-
-        if (!member.permissions.has(VERIFICATION_ADMIN_PERMISSIONS)) {
+        if (!canManageVerification(interaction)) {
             await interaction.reply({
                 flags: MessageFlags.Ephemeral,
                 embeds: [

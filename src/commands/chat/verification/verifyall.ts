@@ -1,4 +1,5 @@
 import { VERIFICATION_ADMIN_PERMISSIONS } from '#util/constants';
+import { canManageVerification } from '#util/verificationAccess';
 import {
     MessageFlags,
     ActionRowBuilder,
@@ -123,8 +124,7 @@ export async function offerBulkSync(interaction: ChatInputCommandInteraction | M
     const cleanup = choice.customId === 'cleanup' ? retired : [];
     const [current, roles] = await Promise.all([GuildConfigCache.fetchConfig(guild.id, true), guild.roles.fetch()]);
     if (
-        !choice.inCachedGuild() ||
-        !choice.member.permissions.has(VERIFICATION_ADMIN_PERMISSIONS) ||
+        !canManageVerification(choice) ||
         current.updatedAt?.getTime() !== revision ||
         !guildRoleRules(current, roles, { cleanup }).success
     ) {

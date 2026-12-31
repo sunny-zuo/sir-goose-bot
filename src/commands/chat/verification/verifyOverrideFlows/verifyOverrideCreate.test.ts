@@ -2,7 +2,6 @@ import { ComponentType, DiscordjsErrorCodes, MessageFlags, ModalSubmitInteractio
 import type Client from '#src/Client';
 import * as service from '#services/roleAssignmentService';
 import VerificationOverrideModel from '#models/verificationOverride.model';
-import { AdminConfigCache } from '#util/adminConfigCache';
 import { VERIFICATION_ADMIN_PERMISSIONS } from '#util/constants';
 import { GuildConfigCache } from '#util/guildConfigCache';
 import { ModalSubmitInteractionCreateEventHandler } from '#src/events/modalSubmitInteractionCreateEventHandler';
@@ -65,7 +64,6 @@ beforeEach(() => {
         enablePins: false,
         prefix: '$',
     });
-    jest.spyOn(AdminConfigCache, 'getConfig').mockResolvedValue('false');
     jest.spyOn(service, 'previewGuildRoles').mockResolvedValue({ success: true, value: plan });
     jest.spyOn(service, 'assignGuildRoles').mockResolvedValue({ success: true, value: { ...plan, nicknameChanged: false } });
 });
@@ -185,10 +183,9 @@ it('checks server permissions again when submitting the modal', async () => {
     expect(VerificationOverrideModel.insertMany).not.toHaveBeenCalled();
 });
 
-it.each(['permissions', 'rollout', 'verification'])('rejects a confirmation after %s changed', async (problem) => {
+it.each(['permissions', 'verification'])('rejects a confirmation after %s changed', async (problem) => {
     const { interaction, button } = flow();
     if (problem === 'permissions') button.member = { permissions: new PermissionsBitField() };
-    if (problem === 'rollout') jest.mocked(AdminConfigCache.getConfig).mockResolvedValueOnce('false').mockResolvedValue('true');
     if (problem === 'verification') {
         const config = await GuildConfigCache.fetchConfig('server');
         jest.mocked(GuildConfigCache.fetchConfig)

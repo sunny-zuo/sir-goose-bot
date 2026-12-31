@@ -2,17 +2,7 @@ import { Collection } from 'discord.js';
 import AdminConfigModel, { AdminConfig, AdminConfigEntry } from '#models/adminConfig.model';
 import { logger } from '#util/logger';
 
-// known admin config cache flags and their uses
-export enum FLAGS {
-    // true/false string that controls whether or not to apply guild whitelist for verification overrides
-    VERIFY_OVERRIDE_PREVIEW = 'verify-override-preview',
-    // comma separated list of guilds with access to verification overrides
-    VERIFY_OVERRIDE_GUILDS = 'verify-override-guilds',
-}
-
 export class AdminConfigCache {
-    static FLAGS = FLAGS;
-
     private static _cache = new Collection<string, AdminConfigEntry>();
     private static _isLoaded = false;
 
@@ -60,7 +50,7 @@ export class AdminConfigCache {
             updatedAt: new Date(),
         };
 
-        // Publish a rollout change only after it is durable. Leave other flags alone.
+        // Only update the cache after the database write succeeds.
         await this.updateDatabase({ $set: { [`configs.${key}`]: entry } });
         this._cache.set(key, entry);
     }
@@ -80,7 +70,6 @@ export class AdminConfigCache {
      * Reloads the cache from the database
      */
     static async reloadCache(): Promise<void> {
-        // A failed lookup must never look like a missing preview flag.
         const config = await AdminConfigModel.findOne();
         this.updateCache(config ?? { configs: new Map() });
     }
