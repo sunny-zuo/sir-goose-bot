@@ -26,10 +26,29 @@ export const customImports = tags.map((tag) => ({ code: `CUSTOM/${tag}`, name: t
 export function departmentName({ name, except }) {
     return except ? `${name} (except ${except})` : name;
 }
-export function matchesSearch(department, query) {
-    const { name, code, aliases = '' } = department;
-    if (query.includes('/'))
-        return code.toLowerCase().startsWith(query.trim().toLowerCase());
-    const words = `${name} ${code} ${aliases}`.toLowerCase().split(/[^a-z0-9]+/);
-    return query.toLowerCase().split(/[^a-z0-9]+/).every((term) => words.some((word) => word.startsWith(term)));
+// An exact code or program name takes priority over longer codes sharing its prefix.
+export function searchDepartments(entries, query) {
+    const text = query.trim().toLowerCase();
+    if (!text)
+        return { results: entries };
+    const terms = text.split(/[^a-z0-9]+/).filter(Boolean);
+    const results = [];
+    let exact;
+    for (const entry of entries) {
+        const { name, code, aliases = '' } = entry;
+        if ([code, name, ...aliases.split(' ')].some((label) => label.toLowerCase() === text)) {
+            exact = entry;
+            results.unshift(entry);
+        }
+        else if (text.includes('/')) {
+            if (code.toLowerCase().startsWith(text))
+                results.push(entry);
+        }
+        else if (terms.length) {
+            const words = `${name} ${code} ${aliases}`.toLowerCase().split(/[^a-z0-9]+/);
+            if (terms.every((term) => words.some((word) => word.startsWith(term))))
+                results.push(entry);
+        }
+    }
+    return { results, exact };
 }

@@ -1,4 +1,4 @@
-import { customImports, departmentName, departments, matchesSearch } from "./departments.js";
+import { customImports, departmentName, departments, searchDepartments } from "./departments.js";
 import { get } from "./ui.js";
 export const anyDepartment = { match: 'anything', department: 'any' };
 function lookup(value) {
@@ -45,8 +45,7 @@ export function openPicker(mode, current, onSelect) {
         button.onclick = () => select(next);
         choices.append(button);
     }
-    function group(entries, heading) {
-        const results = entries.filter((entry) => matchesSearch(entry, search.value));
+    function group(results, heading) {
         if (heading && results.length) {
             const title = document.createElement('h3');
             title.textContent = heading;
@@ -56,12 +55,17 @@ export function openPicker(mode, current, onSelect) {
             option({ match: 'exact', department: entry.code }, departmentName(entry), entry.code);
         }
     }
+    let selectFirst = false;
     function filter() {
+        const programs = searchDepartments(departments, search.value);
+        const custom = searchDepartments(customImports, search.value);
+        const firstGroup = programs.results.length ? programs : custom;
+        selectFirst = Boolean(firstGroup.exact) || programs.results.length + custom.results.length === 1;
         choices.replaceChildren();
         if (!testing && !search.value.trim())
             option(anyDepartment, 'Any department');
-        group(departments);
-        group(customImports, 'Custom imports');
+        group(programs.results);
+        group(custom.results, 'Custom imports');
         if (!choices.childElementCount) {
             const empty = document.createElement('p');
             empty.textContent = 'No departments found.';
@@ -84,7 +88,10 @@ export function openPicker(mode, current, onSelect) {
         const rows = [...choices.querySelectorAll('button')];
         if (event.key === 'Enter' && event.target === search && search.value.trim()) {
             event.preventDefault();
-            rows[0]?.click();
+            if (selectFirst)
+                rows[0]?.click();
+            else
+                rows[0]?.focus();
         }
         if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')
             return;
