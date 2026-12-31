@@ -15,27 +15,36 @@ export class VerificationLearnMore implements ButtonInteractionHandler {
     }
 
     async execute(interaction: ButtonInteraction): Promise<void> {
-        const embed = new EmbedBuilder()
-            .setTitle('How verification works')
-            .setColor('Blue')
-            .addFields(
-                {
-                    name: 'How do I verify?',
-                    value: 'Use the server’s verification button or run `/verify`. Select **Verify** in your direct messages or private reply. Sign in to Microsoft with your Waterloo account. Sir Goose never sees your password.',
-                },
-                {
-                    name: 'What happens after sign-in?',
-                    value: 'Sir Goose links your Waterloo profile to Discord and checks your roles in each server that uses verification. Each server sets its own rules. Some servers also use your name as your nickname.',
-                },
-                {
-                    name: 'What if I’m missing a role?',
-                    value: 'Run `/verify` in that server to check again. Ask a server admin if you still need help or can’t use a Waterloo account. Use `/reverify` to refresh your Waterloo profile.',
-                },
-                {
-                    name: 'How is my information used?',
-                    value: `Sir Goose uses your Waterloo profile to assign roles, enforce bans and help investigate misconduct. [Read the privacy policy](${PRIVACY_POLICY_URL}) or [ask for help](https://discord.gg/KHByMmrrw2).`,
-                }
-            );
+        const embed = new EmbedBuilder().setTitle('Verification FAQ').setColor('Blue').setTimestamp();
+
+        embed.addFields([
+            {
+                name: 'What is verification?',
+                value: "Verification is a feature used by servers to confirm that users are UWaterloo students, for enhanced safety and privacy. Upon successful verification, you'll be automatically assigned roles configured by the server admins.",
+            },
+            {
+                name: 'How do I verify?',
+                value: `You can verify by pressing the verify button and logging in with your UWaterloo account. You'll need to grant the bot permission to read your UW Office 365 profile, which includes your name, email, faculty and year.
+
+                Once you've verified with Sir Goose, you'll be automatically verified on all servers using Sir Goose for verification!`,
+            },
+            {
+                name: 'What is my data used for?',
+                value: `Your data will be used to assign roles configured by server admins, prevent ban circumvention, and assist in misconduct investigations when there is clear evidence of wrongdoing. For more details, see our [Privacy Policy](${PRIVACY_POLICY_URL}).`,
+            },
+            {
+                name: 'Does Sir Goose get access to my password?',
+                value: 'No. Authentication uses [OAuth 2.0](https://oauth.net/2/), an industry-standard protocol for authorization. Logging in will authorize the bot to read your profile info without sharing your password with the bot.',
+            },
+            {
+                name: 'Who has access to my data?',
+                value: `Only the bot developer has access to your data. Server owners do not have access, and your data will not be used for any purposes other than what is described without your consent. For more details, see our [Privacy Policy](${PRIVACY_POLICY_URL}).`,
+            },
+            {
+                name: "What if I'm not a UWaterloo student?",
+                value: 'Unfortunately, non-UW students will be unable to verify with Sir Goose. If verification is required on a server you joined, message a server admin about alternate verification methods.',
+            },
+        ]);
 
         await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
     }

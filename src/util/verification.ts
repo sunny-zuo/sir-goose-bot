@@ -21,7 +21,7 @@ import { logger } from '#util/logger';
 function verificationResponse(url: string, isReverify: boolean) {
     const button = new ActionRowBuilder<ButtonBuilder>().addComponents(
         new ButtonBuilder().setLabel('Verify').setStyle(ButtonStyle.Link).setURL(url),
-        new ButtonBuilder().setCustomId('verificationLearnMore').setLabel('How it works').setStyle(ButtonStyle.Secondary)
+        new ButtonBuilder().setCustomId('verificationLearnMore').setLabel('Learn More').setStyle(ButtonStyle.Secondary)
     );
 
     const embed = new EmbedBuilder()
