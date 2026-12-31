@@ -73,7 +73,11 @@ Use an override to correct a member’s department or entrance year for this ser
 3. Submit the form for a private preview. Check additions and removals for each member, including any attached text file. If someone needs another field or already has an override, **Edit** the selection. No member in the group gets an override until the whole selection passes review.
 4. Choose **Create** within ten minutes of the preview. Sir Goose checks permissions and recomputes the changes before saving. **Edit** reopens the form with your selections. **Cancel** leaves everyone unchanged.
 
-Use `/verifyoverride list` or `/verifyoverride view` to see the active server override and expected roles. To revoke it, choose **Review deletion** or run `/verifyoverride delete`. Review the changes before choosing **Delete override**. Overrides persist across rejoins until an admin deletes them.
+If the expected roles change before you confirm, choose **Review again** to see the new preview with your selections intact. If no rule matches a saved override, check `/verifyrules`.
+
+Use `/verifyoverride list` or `/verifyoverride view` to see the active server override and expected roles. To revoke it, choose **Review deletion** or run `/verifyoverride delete`. Review the changes before choosing **Delete override**. Overrides persist across rejoins until an admin deletes them. The list refreshes when you change pages or delete an override from it.
+
+If the expected roles change between saving and syncing, Sir Goose warns you to check the member’s roles. For a deletion, it still removes roles that both the preview and the current rules say to remove.
 
 You can revoke an override after someone leaves the server. If older data contains multiple active overrides for a member, `/verifyoverride list` shows only the newest one. Deleting it can bring an earlier override back into effect. The deletion preview accounts for this. Global override details stay private to the bot owner.
 

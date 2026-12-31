@@ -1,14 +1,4 @@
-import { overrideAccessError } from './verifyOverrideAccess';
-import {
-    ChatInputCommandInteraction,
-    ActionRowBuilder,
-    ButtonBuilder,
-    EmbedBuilder,
-    ButtonStyle,
-    User,
-    ButtonInteraction,
-    Guild,
-} from 'discord.js';
+import { ChatInputCommandInteraction, ButtonBuilder, EmbedBuilder, ButtonStyle, User, ButtonInteraction, Guild } from 'discord.js';
 import { assignGuildRoles, previewGuildRoles, RolePreview } from '#services/roleAssignmentService';
 import { describeProblem, overrideDetails, overrideRoleChanges, roleMentions } from '#util/roleMessages';
 import { OverrideScope } from '#models/verificationOverride.model';
@@ -16,7 +6,7 @@ import { deleteOverride, findActiveOverride } from '#services/verificationOverri
 import { isDeepStrictEqual } from 'node:util';
 import { Modlog } from '#util/modlog';
 import { logger } from '#util/logger';
-import { catchUnknownMessage, waitForButton } from '#util/message';
+import { clearOverridePrompt, overrideButtons, reviewAgain, showOverridePrompt } from './verifyOverridePrompt';
 
 export async function handleDeleteOverride(
     interaction: ChatInputCommandInteraction | ButtonInteraction,
@@ -27,18 +17,14 @@ export async function handleDeleteOverride(
         const override = await findActiveOverride({ scope: OverrideScope.GUILD, guildId: guild.id }, targetUser.id);
 
         if (!override) {
-            await interaction.editReply({
-                content: `${targetUser} has no verification override in this server.`,
-                embeds: [],
-                components: [],
-            });
+            await interaction.editReply(clearOverridePrompt(`${targetUser} has no verification override in this server.`));
             return;
         }
         const details = overrideDetails(override.department, override.o365CreatedDate?.getUTCFullYear());
         const change = { kind: 'delete', id: override._id.toString() } as const;
         const preview = await previewGuildRoles(guild, targetUser.id, change);
         if (!preview.success && preview.error === 'lookup-failed') {
-            await interaction.editReply({ content: describeProblem(preview), embeds: [], components: [], attachments: [] });
+            await interaction.editReply(clearOverridePrompt(describeProblem(preview)));
             return;
         }
 
@@ -62,48 +48,31 @@ export async function handleDeleteOverride(
             );
 
         const confirmButton = new ButtonBuilder()
-            .setCustomId(`verifyoverrideDeleteConfirm_${targetUser.id}`)
+            .setCustomId('verifyoverrideDeleteConfirm')
             .setLabel('Delete override')
             .setStyle(ButtonStyle.Danger);
 
-        const cancelButton = new ButtonBuilder()
-            .setCustomId(`verifyoverrideDeleteCancel_${targetUser.id}`)
-            .setLabel('Cancel')
-            .setStyle(ButtonStyle.Secondary);
-
-        const buttons = new ActionRowBuilder<ButtonBuilder>().addComponents(confirmButton, cancelButton);
-
-        const message = await interaction.editReply({ embeds: [embed], components: [buttons], files });
-
-        const choice = await waitForButton(message, interaction.user.id, 10);
-        if (!choice) {
-            await interaction
-                .editReply({ content: 'Override deletion expired. No changes were made.', embeds: [], components: [], attachments: [] })
-                .catch(catchUnknownMessage);
-            return;
-        }
+        const choice = await showOverridePrompt(interaction, {
+            embeds: [embed],
+            components: [overrideButtons(confirmButton)],
+            files,
+        });
+        if (choice?.customId !== 'verifyoverrideDeleteConfirm') return;
         await choice.deferUpdate();
-        const cancel = (content: string) => choice.editReply({ content, embeds: [], components: [], attachments: [] });
-        if (choice.customId !== `verifyoverrideDeleteConfirm_${targetUser.id}`) {
-            await cancel('Override deletion cancelled. No changes were made.');
-            return;
-        }
-        const error = await overrideAccessError(choice);
-        if (error) {
-            await cancel(error);
-            return;
-        }
         if (!isDeepStrictEqual(preview, await previewGuildRoles(guild, targetUser.id, change))) {
-            await cancel('The expected roles changed. Review the new preview before deleting this override.');
+            const retry = await reviewAgain(choice, 'The expected roles changed. I didn’t delete this override.');
+            if (retry) await handleDeleteOverride(retry, targetUser, guild);
             return;
         }
         if (!(await deleteOverride(override, choice.user.id))) {
-            await cancel('This override has already been deleted.');
+            await choice.editReply(clearOverridePrompt('This override has already been deleted.'));
             return;
         }
         // An override can be revoked even for a member who left the server.
         // Only sync immediately when the moderator reviewed a valid role plan.
-        const result = preview.success ? await assignGuildRoles(guild, targetUser.id, { kind: 'override' }) : preview;
+        const result = preview.success
+            ? await assignGuildRoles(guild, targetUser.id, { kind: 'delete-override', approved: preview.value })
+            : preview;
         await reportDeletion(choice, targetUser, guild, details, result);
     } catch (error) {
         logger.error(error, 'Could not delete server override');

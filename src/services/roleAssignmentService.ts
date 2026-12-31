@@ -1,4 +1,5 @@
 import { Guild, GuildMember, PermissionsBitField, RESTJSONErrorCodes, Snowflake } from 'discord.js';
+import { isDeepStrictEqual } from 'node:util';
 import BanModel from '#models/ban.model';
 import GuildModel from '#models/guildConfig.model';
 import type { User } from '#models/user.model';
@@ -17,6 +18,7 @@ type WriteFailure = ResultError<'update-failed' | 'partial-update'> & { action: 
 
 export type SyncProblem =
     | GuildRuleProblem
+    | ResultError<'plan-changed'>
     | ResultError<'settings-changed' | 'not-a-member' | 'bot' | 'unverified' | 'existing-override' | 'incomplete-profile' | 'lookup-failed'>
     | (ResultError<'banned'> & { bannedUserId: string })
     | WriteFailure;
@@ -32,7 +34,10 @@ type PreparedMember = {
     overrideCreator?: string;
 };
 
-type SyncRequest = { kind: 'sync' | 'verify' | 'override' } | { kind: 'bulk'; revision: number | undefined; cleanup: readonly RoleData[] };
+type SyncRequest =
+    | { kind: 'sync' | 'verify' }
+    | { kind: 'create-override' | 'delete-override'; approved: RolePlan }
+    | { kind: 'bulk'; revision: number | undefined; cleanup: readonly RoleData[] };
 
 async function prepareMember(
     guild: Guild,
@@ -134,6 +139,15 @@ async function syncMember(guild: Guild, userId: string, request: SyncRequest, qu
     }
 
     const { member, plan } = prepared.value;
+    if ('approved' in request && !isDeepStrictEqual(request.approved, plan)) {
+        // The override is already saved. On revocation, still remove access both plans agree is stale.
+        if (request.kind === 'delete-override') {
+            const remove = plan.remove.filter((id) => request.approved.remove.includes(id));
+            const failure = await applyRoleChanges(member, { remove, add: [] });
+            if (failure) return failure;
+        }
+        return { success: false, error: 'plan-changed' };
+    }
     const failure = await applyRoleChanges(member, plan);
     if (failure) {
         if (log) {
@@ -153,7 +167,7 @@ async function syncMember(guild: Guild, userId: string, request: SyncRequest, qu
 
 // Passing an array to discord.js replaces the entire role set. Single-ID writes
 // preserve unrelated grants. Stop at the first failure and name that operation.
-async function applyRoleChanges(member: GuildMember, plan: RolePlan): Promise<WriteFailure | undefined> {
+async function applyRoleChanges(member: GuildMember, plan: Pick<RolePlan, 'add' | 'remove'>): Promise<WriteFailure | undefined> {
     let applied = 0;
     for (const action of ['remove', 'add'] as const) {
         for (const roleId of plan[action]) {

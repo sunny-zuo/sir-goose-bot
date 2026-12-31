@@ -17,21 +17,14 @@ import { logger } from '#util/logger';
 import { catchUnknownMessage } from '#util/message';
 import { overrideAccessError } from './verifyOverrideAccess';
 import { handleViewOverride } from './verifyOverrideView';
+import { clearOverridePrompt } from './verifyOverridePrompt';
 
 const rowEmojis = ['🟪', '🟦', '🟨', '🟧', '🟩'];
 const ITEMS_PER_PAGE = rowEmojis.length;
 
 export async function handleListOverrides(interaction: ChatInputCommandInteraction, guild: Guild): Promise<void> {
     try {
-        const overrides = await listGuildOverrides(guild.id);
-        if (overrides.length === 0) {
-            await interaction.editReply(
-                'No server overrides yet. Use `/verifyoverride create` to adjust a member’s department or entrance year.'
-            );
-            return;
-        }
-
-        await showOverrides(interaction, guild, overrides);
+        await showOverrides(interaction, guild);
     } catch (error) {
         logger.error(error, 'Error in handleListOverrides');
 
@@ -47,11 +40,22 @@ export async function handleListOverrides(interaction: ChatInputCommandInteracti
     }
 }
 
-async function showOverrides(interaction: ChatInputCommandInteraction, guild: Guild, overrides: VerificationOverride[]) {
-    const totalPages = Math.ceil(overrides.length / ITEMS_PER_PAGE);
+async function showOverrides(interaction: ChatInputCommandInteraction, guild: Guild) {
     let page = 0;
-    const render = () => listPage(guild, overrides, page, totalPages);
-    const message = await interaction.editReply(render());
+    const render = (overrides: VerificationOverride[], step = 0) => {
+        const totalPages = Math.ceil(overrides.length / ITEMS_PER_PAGE);
+        if (!totalPages) {
+            return clearOverridePrompt(
+                'No server overrides yet. Use `/verifyoverride create` to adjust a member’s department or entrance year.'
+            );
+        }
+        page = step ? (page + step + totalPages) % totalPages : Math.min(page, totalPages - 1);
+        return listPage(guild, overrides, page, totalPages);
+    };
+
+    const initial = await listGuildOverrides(guild.id);
+    const message = await interaction.editReply(render(initial));
+    if (!initial.length) return;
     const collector = message.createMessageComponentCollector({
         time: 1000 * 60 * 10, // 10 minutes
         filter: (i) => i.user.id === interaction.user.id,
@@ -61,24 +65,32 @@ async function showOverrides(interaction: ChatInputCommandInteraction, guild: Gu
         try {
             const error = await overrideAccessError(i);
             if (error) {
-                await i.update({ content: error, embeds: [], components: [] });
+                await i.update(clearOverridePrompt(error));
                 collector.stop();
                 return;
             }
+            let step = 0;
             if (i.isButton()) {
-                const step = i.customId === 'verifyoverrideListPrev' ? -1 : 1;
-                page = (page + step + totalPages) % totalPages;
-                await i.update(render());
+                await i.deferUpdate();
+                step = i.customId === 'verifyoverrideListPrev' ? -1 : 1;
             } else if (i.isStringSelectMenu() && i.customId === 'verifyoverrideListSelect') {
                 await handleUserSelection(i, guild);
-            }
+                // The detail view has its own timer and may outlive the list.
+                if (collector.ended || (await overrideAccessError(i))) return;
+            } else return;
+
+            const overrides = await listGuildOverrides(guild.id);
+            if (collector.ended) return;
+            await interaction.editReply(render(overrides, step));
+            if (!overrides.length) collector.stop();
         } catch (error) {
             logger.error(error, 'Error handling list interaction');
             const embed = new EmbedBuilder()
                 .setColor('Red')
                 .setDescription('An error occurred while processing your request. Please try again.');
-            if (i.deferred) await i.editReply({ embeds: [embed] }).catch(catchUnknownMessage);
-            else await i.reply({ embeds: [embed], flags: MessageFlags.Ephemeral }).catch(catchUnknownMessage);
+            const reply = { embeds: [embed], flags: MessageFlags.Ephemeral } as const;
+            if (i.deferred || i.replied) await i.followUp(reply).catch(catchUnknownMessage);
+            else await i.reply(reply).catch(catchUnknownMessage);
         }
     });
 

@@ -102,7 +102,7 @@ it.each([
                 o365CreatedDate: year ? new Date('2023-06-01') : undefined,
             },
         ]);
-        expect(service.assignGuildRoles).toHaveBeenCalledWith(button.guild, student.id, { kind: 'override' });
+        expect(service.assignGuildRoles).toHaveBeenCalledWith(button.guild, student.id, { kind: 'create-override', approved: plan });
     }
 );
 
@@ -265,7 +265,8 @@ it('does not report success when Discord rejects the sync after saving', async (
 });
 
 it.each(['missing inherited year', 'different removal'])('does not save a stale preview after a %s', async (reason) => {
-    const { interaction, editReply } = flow();
+    const { interaction, editReply, button, message } = flow();
+    message.awaitMessageComponent.mockResolvedValueOnce(button).mockResolvedValueOnce({ ...button, customId: 'verifyoverrideCancel' });
     const changed =
         reason === 'missing inherited year'
             ? { ...plan, selection: { kind: 'unverified' } as const, desired: [], remove: ['CS'], add: [] }
@@ -274,23 +275,83 @@ it.each(['missing inherited year', 'different removal'])('does not save a stale 
         .mockResolvedValueOnce({ success: true, value: plan })
         .mockResolvedValueOnce({ success: true, value: changed });
     await interaction.submit([student], 'SE');
-    expect(editReply.mock.calls[1][0].content).toContain('No overrides were created');
+    const retry = editReply.mock.calls[1][0];
+    expect(retry.content).toContain('No overrides were created');
+    expect(retry.attachments).toEqual([]);
+    expect(retry.components[0].toJSON().components.map((b: { label: string }) => b.label)).toEqual(['Review again', 'Cancel']);
+    expect(button.update).toHaveBeenCalledWith(expect.objectContaining({ content: expect.stringContaining('cancelled') }));
     expect(VerificationOverrideModel.insertMany).not.toHaveBeenCalled();
     expect(service.assignGuildRoles).not.toHaveBeenCalled();
 });
 
-it('warns if a profile becomes incomplete after the override is saved', async () => {
-    const { interaction, editReply } = flow();
-    jest.spyOn(service, 'assignGuildRoles').mockResolvedValue({
-        success: true,
-        value: {
-            selection: { kind: 'unverified' },
-            nicknameChanged: false,
-            desired: [],
-            remove: ['CS'],
-            add: [],
-        },
+it('rechecks access before showing a fresh preview', async () => {
+    const { interaction, button, message } = flow();
+    jest.mocked(service.previewGuildRoles)
+        .mockResolvedValueOnce({ success: true, value: plan })
+        .mockResolvedValueOnce({ success: false, error: 'not-a-member' });
+    message.awaitMessageComponent.mockResolvedValueOnce(button).mockResolvedValueOnce({
+        ...button,
+        customId: 'verifyoverrideReview',
+        member: { permissions: new PermissionsBitField() },
     });
     await interaction.submit([student], 'SE');
-    expect(editReply.mock.calls[1][0].embeds[0].data.description).toContain('complete profile');
+    expect(button.update).toHaveBeenCalledWith(
+        expect.objectContaining({ content: expect.stringContaining('Manage Roles'), components: [] })
+    );
+    expect(service.previewGuildRoles).toHaveBeenCalledTimes(2);
+    expect(VerificationOverrideModel.insertMany).not.toHaveBeenCalled();
+});
+
+it('preserves the draft on a stale preview and waits for a second confirmation of the new roles', async () => {
+    const { interaction, editReply, message, button } = flow();
+    const changed = { ...plan, add: ['math'], desired: ['math'] };
+    jest.mocked(service.previewGuildRoles)
+        .mockResolvedValueOnce({ success: true, value: plan })
+        .mockResolvedValue({ success: true, value: changed });
+    message.awaitMessageComponent
+        .mockResolvedValueOnce(button)
+        .mockResolvedValueOnce({ ...button, customId: 'verifyoverrideReview' })
+        .mockImplementationOnce(() => {
+            expect(VerificationOverrideModel.insertMany).not.toHaveBeenCalled();
+            return Promise.resolve(button);
+        });
+
+    await interaction.submit([student], 'Data science', '2006');
+    const refreshed = editReply.mock.calls[2][0];
+    expect(refreshed.content).toBeNull();
+    const description = refreshed.embeds[0].toJSON().description;
+    expect(description).toContain('Data science');
+    expect(description).toContain('2006');
+    expect(description).toContain(student.toString());
+    expect(description).toContain('Add <@&math>');
+    expect(VerificationOverrideModel.insertMany).toHaveBeenCalledTimes(1);
+    expect(service.assignGuildRoles).toHaveBeenCalledWith(button.guild, student.id, { kind: 'create-override', approved: changed });
+});
+
+it.each([1, 2])('identifies unmatched members after saving a group of %i', async (count) => {
+    const { interaction, editReply } = flow();
+    const users = [student, member('100000000000000002', 'Noor')].slice(0, count);
+    const unmatched = { selection: { kind: 'no-match' } as const, desired: [], remove: [], add: [] };
+    jest.mocked(service.previewGuildRoles).mockImplementation((_, id) =>
+        Promise.resolve({
+            success: true,
+            value: id === student.id ? unmatched : plan,
+        })
+    );
+    jest.mocked(service.assignGuildRoles).mockResolvedValueOnce({ success: true, value: { ...unmatched, nicknameChanged: false } });
+
+    await interaction.submit(users, 'SE', '2023');
+    const description = editReply.mock.calls[1][0].embeds[0].toJSON().description;
+    expect(description).toContain(`No verification rules matched ${count === 1 ? 'this member' : student}.`);
+    expect(description).not.toContain('up to date');
+    expect(VerificationOverrideModel.insertMany).toHaveBeenCalledTimes(1);
+});
+
+it('distinguishes a saved override from skipped roles when the plan changes after saving', async () => {
+    const { interaction, editReply } = flow();
+    jest.mocked(service.assignGuildRoles).mockResolvedValue({ success: false, error: 'plan-changed' });
+    await interaction.submit([student], 'SE');
+    const description = editReply.mock.calls[1][0].embeds[0].toJSON().description;
+    expect(description).toContain('Created an override');
+    expect(description).toContain('changed after confirmation');
 });

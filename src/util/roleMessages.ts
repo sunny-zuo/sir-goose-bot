@@ -12,6 +12,7 @@ export const roleManagementNotice =
 const problems = {
     disabled: 'Verification is disabled in this server.',
     'settings-changed': 'Verification settings changed. Review the rules and try again.',
+    'plan-changed': 'The expected roles changed after confirmation.',
     'no-rules': 'This server has no verification rules configured.',
     'not-a-member': 'This user is outside the server. Their roles will sync if they rejoin.',
     bot: 'Bot accounts are skipped.',
