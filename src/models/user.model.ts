@@ -10,9 +10,10 @@ export interface User {
     department?: string;
     o365CreatedDate?: Date;
     refreshToken?: string;
+    refreshTokenClientId?: string;
     verifyRequestedAt?: Date;
     verifyLinkHash?: string;
-    verifyAttempts?: { stateHash: string; verifier: string }[];
+    verifyAttempts?: { stateHash: string; verifier: string; clientId?: string }[];
     verifyRequestedServerId?: Snowflake;
     verifiedAt?: Date;
     verifiedClickedAt?: Date;
@@ -28,10 +29,13 @@ const schema = new Schema<User>(
         department: String,
         o365CreatedDate: Date,
         refreshToken: String,
+        refreshTokenClientId: String,
         verifyRequestedAt: Date,
         verifyLinkHash: { type: String, select: false, index: true, sparse: true },
         verifyAttempts: {
-            type: [{ _id: false, stateHash: { type: String, required: true }, verifier: { type: String, required: true } }],
+            type: [
+                { _id: false, stateHash: { type: String, required: true }, verifier: { type: String, required: true }, clientId: String },
+            ],
             select: false,
             default: undefined,
         },

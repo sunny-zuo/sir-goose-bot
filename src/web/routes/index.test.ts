@@ -6,6 +6,8 @@ import { connect, connection } from 'mongoose';
 import type Client from '#src/Client';
 import UserModel from '#models/user.model';
 import { assignAllRoles, type ServerRoleUpdate } from '#services/roleAssignmentService';
+import { AdminConfigCache } from '#util/adminConfigCache';
+import { VERIFICATION_APP_KEY } from '#services/verificationSettings';
 import { issueVerificationLink } from '#services/verificationLinks';
 import { startWebApp } from '../app';
 
@@ -27,6 +29,7 @@ const old = {
     givenName: 'Old',
     surname: 'Name',
     refreshToken: 'old-token',
+    refreshTokenClientId: 'old-app',
 };
 const graph = { userPrincipalName: 'new@uwaterloo.ca', department: 'CS', createdDateTime: '2023-06-02T00:00:00Z' };
 const success = 'You’re verified!';
@@ -160,6 +163,134 @@ it('uses a separate state and S256 PKCE challenge without cookies or logging cre
     }
 });
 
+describe('switching Microsoft apps', () => {
+    const ownerId = '200000000000000002';
+    const setMode = (mode: string) => AdminConfigCache.setConfig(VERIFICATION_APP_KEY, mode);
+    let env: NodeJS.ProcessEnv;
+
+    beforeEach(() => {
+        env = process.env;
+        process.env = { ...env, OWNER_ID: ownerId, FALLBACK_CLIENT_ID: 'backup', FALLBACK_CLIENT_SECRET: 'backup-secret' };
+    });
+
+    afterEach(() => {
+        process.env = env;
+        AdminConfigCache.updateCache({ configs: new Map() });
+    });
+
+    it('routes only the owner’s link to the backup in owner mode, including links already sent', async () => {
+        const ownerLink = await issueVerificationLink(ownerId);
+        const studentLink = await issueVerificationLink(discordId);
+        await setMode('owner');
+        await AdminConfigCache.reloadCache();
+        const owner = await begin(ownerLink);
+        expect(owner.location.searchParams.get('client_id')).toBe('backup');
+
+        const forged = await request(origin + new URL(studentLink).pathname + `?discordId=${ownerId}&client_id=backup`, {
+            redirect: 'manual',
+        });
+        expect(new URL(forged.headers.get('location')!).searchParams.get('client_id')).toBe('test');
+        expect(await complete(owner)).toBe(success);
+        expect(await UserModel.findOne({ discordId: ownerId }).lean()).toMatchObject({ verified: true, uwid: 'new' });
+        expect(await UserModel.findOne({ discordId }).lean()).toMatchObject(old);
+    });
+
+    it('can issue links, sign in and attribute the backup token without primary credentials', async () => {
+        await setMode('fallback');
+        delete process.env.CLIENT_ID;
+        delete process.env.CLIENT_SECRET;
+        const session = await begin();
+        expect(session.location.pathname).toBe('/test/oauth2/v2.0/authorize');
+        expect(session.location.searchParams.get('client_id')).toBe('backup');
+        expect(session.location.searchParams.get('redirect_uri')).toBe('https://example.com/authorize');
+        expect(session.location.searchParams.get('scope')).toBe('offline_access user.read');
+        const pending = await UserModel.collection.findOne({ discordId });
+        expect(JSON.stringify(pending) + session.location.href).not.toContain('backup-secret');
+        provider.mockResolvedValueOnce(Response.json({ access_token: 'test-access-token', refresh_token: 'backup-token' }));
+        expect(await complete(session)).toBe(success);
+        expect(provider.mock.calls[0][0]).toBe('https://login.microsoftonline.com/test/oauth2/v2.0/token');
+        const form = provider.mock.calls[0][1]?.body as URLSearchParams;
+        expect(form.get('client_secret')).toBe('backup-secret');
+        expect(form.get('client_id')).toBe('backup');
+        expect(form.get('redirect_uri')).toBe('https://example.com/authorize');
+        expect(hash('sha256', form.get('code_verifier')!, 'base64url')).toBe(session.location.searchParams.get('code_challenge'));
+        expect(await UserModel.findOne({ discordId }).lean()).toMatchObject({
+            refreshToken: 'backup-token',
+            refreshTokenClientId: 'backup',
+        });
+        expect(mockLogs.join('')).not.toMatch(/backup-secret|backup-token/);
+        expect(sync).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['primary', 'fallback'])('pins each tab to its own app when %s finishes after a switch', async (winner) => {
+        const primary = await begin();
+        await setMode('fallback');
+        const fallback = await begin(primary.url);
+        const useBackup = winner === 'fallback';
+        if (useBackup) await setMode('primary');
+        const winningId = useBackup ? 'backup' : 'test';
+        const otherId = useBackup ? 'test' : 'backup';
+        provider.mockResolvedValueOnce(Response.json({ access_token: 'test-access-token', refresh_token: 'winning-token' }));
+        expect(await complete(useBackup ? fallback : primary, `code=test-code&client_id=${otherId}`)).toBe(success);
+        const form = provider.mock.calls[0][1]?.body as URLSearchParams;
+        expect(form.get('client_id')).toBe(winningId);
+        expect(form.get('client_secret')).toBe(`${winningId}-secret`);
+        expect(await UserModel.findOne({ discordId }).lean()).toMatchObject({
+            refreshToken: 'winning-token',
+            refreshTokenClientId: winningId,
+        });
+        expect(await complete(useBackup ? primary : fallback)).toContain('/verify');
+        expect(provider).toHaveBeenCalledTimes(2);
+        expect(sync).toHaveBeenCalledTimes(1);
+    });
+
+    it('recovers on the same link after the primary secret expires, without an automatic retry', async () => {
+        const first = await begin();
+        provider.mockResolvedValueOnce(Response.json({ error: 'invalid_client' }, { status: 401 }));
+        expect(await complete(first)).toContain('temporarily unavailable');
+        expect(provider).toHaveBeenCalledTimes(1);
+        expect(await UserModel.findOne({ discordId }).lean()).toMatchObject(old);
+        expect(sync).not.toHaveBeenCalled();
+
+        await setMode('fallback');
+        const retry = await begin(first.url);
+        expect(retry.location.searchParams.get('client_id')).toBe('backup');
+        expect(await complete(retry)).toBe(success);
+        expect((provider.mock.calls[1][1]?.body as URLSearchParams).get('client_id')).toBe('backup');
+        expect(sync).toHaveBeenCalledTimes(1);
+    });
+
+    it('finishes attempts from before deployment with the primary client', async () => {
+        const session = await begin();
+        await UserModel.collection.updateOne({ discordId }, { $unset: { 'verifyAttempts.0.clientId': 1 } });
+        await setMode('fallback');
+        expect(await complete(session)).toBe(success);
+        expect((provider.mock.calls[0][1]?.body as URLSearchParams).get('client_id')).toBe('test');
+    });
+
+    it('never sends a code to a replacement client and lets the member reopen the link', async () => {
+        await setMode('fallback');
+        const session = await begin();
+        process.env.FALLBACK_CLIENT_ID = 'replacement';
+        expect((await callback(session)).status).toBe(503);
+        expect(provider).not.toHaveBeenCalled();
+        expect(sync).not.toHaveBeenCalled();
+        expect(await UserModel.findOne({ discordId }).lean()).toMatchObject(old);
+        await setMode('primary');
+        expect(await complete(await begin(session.url))).toBe(success);
+    });
+
+    it('keeps other members on Waterloo if the configured owner trial loses its secret', async () => {
+        const owner = await begin(await issueVerificationLink(ownerId));
+        await setMode('owner');
+        delete process.env.FALLBACK_CLIENT_SECRET;
+        await expect(issueVerificationLink(ownerId)).rejects.toThrow();
+        expect((await visit(owner.url)).status).toBe(503);
+        expect((await begin()).location.searchParams.get('client_id')).toBe('test');
+        expect(await complete(owner)).toBe(success);
+    });
+});
+
 it.each(['https://example.com:8443', 'http://127.0.0.1:5000'])('uses one origin for links and callbacks at %s/', async (origin) => {
     const env = process.env;
     process.env = { ...env, SERVER_URI: `${origin}/` };
@@ -180,6 +311,10 @@ it.each([
     { CLIENT_ID: '' },
     { CLIENT_SECRET: '   ' },
     { TENANT_ID: '' },
+    { TENANT_ID: 'common' },
+    { TENANT_ID: 'Organizations' },
+    { TENANT_ID: 'consumers' },
+    { TENANT_ID: 'test/../common' },
     { SERVER_URI: '' },
     { SERVER_URI: 'invalid' },
     { SERVER_URI: 'https://user@example.com' },
@@ -432,6 +567,8 @@ it.each([
     { department: undefined },
     { department: '  ' },
     { userPrincipalName: '@uwaterloo.ca' },
+    { userPrincipalName: 'external#EXT#@waterloo.onmicrosoft.com' },
+    { userPrincipalName: 'student@uwaterloo.ca.example.com' },
 ])('keeps the previous profile and roles if Microsoft sends %j', async (bad) => {
     microsoftReturns({ ...graph, ...bad });
     expect(await complete(await begin())).toContain('incomplete Waterloo profile');
@@ -446,6 +583,7 @@ it('clears absent optional attributes when linking another account', async () =>
     expect(user?.givenName).toBeUndefined();
     expect(user?.surname).toBeUndefined();
     expect(user?.refreshToken).toBeUndefined();
+    expect(user?.refreshTokenClientId).toBeUndefined();
     expect(sync).toHaveBeenCalledTimes(1);
 });
 

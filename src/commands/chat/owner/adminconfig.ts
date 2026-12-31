@@ -9,8 +9,16 @@ import {
 } from 'discord.js';
 import Client from '#src/Client';
 import { ChatCommand } from '../ChatCommand';
+import type { AdminConfigEntry } from '#models/adminConfig.model';
+import { DEFAULT_VERIFICATION_MODE, VERIFICATION_APP_KEY, verificationModeStatus } from '#services/verificationSettings';
 import { AdminConfigCache } from '#util/adminConfigCache';
 import { logger } from '#util/logger';
+
+function configDetails(config?: AdminConfigEntry) {
+    if (!config) return [];
+    const updated = `Updated: <t:${Math.floor(config.updatedAt.getTime() / 1000)}:R>`;
+    return config.comment ? [`Comment: *${config.comment}*`, updated] : [updated];
+}
 
 export class AdminConfig extends ChatCommand {
     private static options: ApplicationCommandOption[] = [
@@ -76,19 +84,29 @@ export class AdminConfig extends ChatCommand {
         interaction: ChatInputCommandInteraction,
         args: Omit<CommandInteractionOptionResolver, 'getMessage' | 'getFocused'>
     ): Promise<void> {
-        await interaction.deferReply();
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
         const subcommand = args.getSubcommand();
         try {
+            // Deleting the setting restores the Waterloo app for everyone.
+            const signIn =
+                args.getString('key') === VERIFICATION_APP_KEY
+                    ? verificationModeStatus(subcommand === 'delete' ? DEFAULT_VERIFICATION_MODE : args.getString('value', true))
+                    : null;
+            if (signIn?.error) {
+                await interaction.editReply(`Sign-in hasn’t changed. ${signIn.error}`);
+                return;
+            }
+
             switch (subcommand) {
                 case 'view':
                     await this.handleView(interaction);
                     break;
                 case 'set':
-                    await this.handleSet(interaction, args);
+                    await this.handleSet(interaction, args, signIn?.description);
                     break;
                 case 'delete':
-                    await this.handleDelete(interaction, args);
+                    await this.handleDelete(interaction, args, signIn?.description);
                     break;
                 default:
                     await interaction.editReply({ content: 'Unknown subcommand.' });
@@ -106,43 +124,33 @@ export class AdminConfig extends ChatCommand {
     }
 
     private async handleView(interaction: ChatInputCommandInteraction): Promise<void> {
-        const configs = await AdminConfigCache.getAllConfigs();
-        const configKeys = Object.keys(configs);
-
-        if (configKeys.length === 0) {
-            const embed = new EmbedBuilder().setDescription('No admin config flags are currently set.').setColor('Yellow').setTimestamp();
-
-            await interaction.editReply({ embeds: [embed] });
-            return;
-        }
-
+        const { [VERIFICATION_APP_KEY]: signIn, ...configs } = await AdminConfigCache.getAllConfigs();
+        const mode = signIn?.value ?? DEFAULT_VERIFICATION_MODE;
+        const { description, error } = verificationModeStatus(mode);
         const embed = new EmbedBuilder()
-            .setTitle('Admin Configuration Flags')
-            .setColor('Blue')
-            .setTimestamp()
-            .setFooter({ text: `${configKeys.length} config flag${configKeys.length === 1 ? '' : 's'} found` });
+            .setTitle('Admin configuration')
+            .setColor(error ? 'Yellow' : 'Blue')
+            .setDescription(
+                [
+                    `**${VERIFICATION_APP_KEY}**  ${inlineCode(mode)}${signIn ? '' : ' (default)'}`,
+                    error ?? description,
+                    ...configDetails(signIn),
+                ].join('\n')
+            )
+            .setTimestamp();
 
-        configKeys.sort(); // sort keys alphabetically for consistent display
-
-        for (const key of configKeys) {
+        for (const key of Object.keys(configs).sort()) {
             const config = configs[key];
-            const fieldValue = [
-                `Value: \`${config.value}\``,
-                config.comment ? `Comment: *${config.comment}*` : null,
-                `Updated: <t:${Math.floor(config.updatedAt.getTime() / 1000)}:R>`,
-            ]
-                .filter(Boolean)
-                .join('\n');
-
-            embed.addFields({ name: key, value: fieldValue, inline: false });
+            const value = [`Value: ${inlineCode(config.value)}`, ...configDetails(config)].join('\n');
+            embed.addFields({ name: key, value });
         }
-
         await interaction.editReply({ embeds: [embed] });
     }
 
     private async handleSet(
         interaction: ChatInputCommandInteraction,
-        args: Omit<CommandInteractionOptionResolver, 'getMessage' | 'getFocused'>
+        args: Omit<CommandInteractionOptionResolver, 'getMessage' | 'getFocused'>,
+        description?: string
     ): Promise<void> {
         const key = args.getString('key', true);
         const value = args.getString('value', true);
@@ -191,6 +199,7 @@ export class AdminConfig extends ChatCommand {
                 { name: 'Action', value: isUpdate ? 'Updated' : 'Created', inline: true }
             );
 
+        if (description) embed.setDescription(description);
         if (comment) {
             embed.addFields({ name: 'Comment', value: comment, inline: false });
         }
@@ -203,7 +212,8 @@ export class AdminConfig extends ChatCommand {
 
     private async handleDelete(
         interaction: ChatInputCommandInteraction,
-        args: Omit<CommandInteractionOptionResolver, 'getMessage' | 'getFocused'>
+        args: Omit<CommandInteractionOptionResolver, 'getMessage' | 'getFocused'>,
+        description?: string
     ): Promise<void> {
         const key = args.getString('key', true);
 
@@ -228,6 +238,7 @@ export class AdminConfig extends ChatCommand {
 
         const embed = new EmbedBuilder()
             .setTitle('Configuration Deleted')
+            .setDescription(description ?? null)
             .setColor('DarkRed')
             .setTimestamp()
             .addFields(

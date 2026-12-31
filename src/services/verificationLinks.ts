@@ -1,6 +1,6 @@
 import { hash, randomBytes } from 'node:crypto';
 import UserModel, { User } from '#models/user.model';
-import { verificationSettings } from './verificationSettings';
+import { settingsForUser, verificationMode } from './verificationSettings';
 
 const LINK_LIFETIME_MS = 6 * 60 * 60 * 1000;
 // A new tab needs its own Microsoft sign-in. Bound the space used by abandoned attempts.
@@ -15,7 +15,7 @@ function activeRequest() {
 }
 
 export async function issueVerificationLink(discordId: string, guildId?: string): Promise<string> {
-    const settings = verificationSettings();
+    const settings = settingsForUser(await verificationMode(), discordId);
     if (!settings) throw new Error('Verification is not configured');
     const link = token();
     await UserModel.updateOne(
@@ -37,17 +37,25 @@ export async function issueVerificationLink(discordId: string, guildId?: string)
 export async function startSignIn(link: string) {
     if (!tokenFormat.test(link)) return null;
 
+    const verifyLinkHash = hash('sha256', link);
+    const mode = await verificationMode();
+    // Only the owner trial needs a lookup. Trust the link's Discord account,
+    // never an app or user supplied in the browser.
+    const user = mode === 'owner' ? await UserModel.findOne({ verifyLinkHash }).select('discordId').lean() : null;
+    const settings = settingsForUser(mode, user?.discordId);
+    if (!settings) return { kind: 'configuration' } as const;
+
     const state = token();
     const verifier = token();
-    const attempt = { stateHash: hash('sha256', state), verifier };
+    const attempt = { stateHash: hash('sha256', state), verifier, clientId: settings.params.client_id };
     const result = await UserModel.updateOne(
-        { verifyLinkHash: hash('sha256', link), ...activeRequest() },
+        { verifyLinkHash, ...activeRequest() },
         {
             $set: { verifiedClickedAt: new Date() },
             $push: { verifyAttempts: { $each: [attempt], $slice: -MAX_PENDING_ATTEMPTS } },
         }
     );
-    return result.matchedCount ? { state, challenge: hash('sha256', verifier, 'base64url') } : null;
+    return result.matchedCount ? { kind: 'redirect' as const, settings, state, challenge: hash('sha256', verifier, 'base64url') } : null;
 }
 
 // Claim only this callback. A cancellation or a failed exchange leaves the DM link
@@ -69,6 +77,7 @@ export async function claimSignIn(state: string) {
         discordId: user.discordId,
         linkHash: user.verifyLinkHash,
         verifier: attempt.verifier,
+        clientId: attempt.clientId,
         requestedGuildId: user.verifyRequestedServerId === '-1' ? undefined : user.verifyRequestedServerId,
     };
 }
@@ -76,7 +85,7 @@ export async function claimSignIn(state: string) {
 export async function saveVerifiedProfile(linkHash: string, profile: User): Promise<boolean> {
     // Never inherit optional fields from a previous Waterloo account.
     const unset: Record<string, 1> = { verifyLinkHash: 1, verifyAttempts: 1 };
-    for (const key of ['givenName', 'surname', 'refreshToken'] as const) {
+    for (const key of ['givenName', 'surname', 'refreshToken', 'refreshTokenClientId'] as const) {
         if (!profile[key]) unset[key] = 1;
     }
 
