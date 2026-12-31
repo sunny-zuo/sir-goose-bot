@@ -46,7 +46,8 @@ async function prepareMember(
     forceRefresh = false
 ): Promise<ResultSuccess<PreparedMember> | SyncProblem> {
     try {
-        if (!(await GuildConfigCache.fetchConfig(guild.id)).enableVerification) return { success: false, error: 'disabled' };
+        const initial = await GuildConfigCache.fetchConfig(guild.id);
+        if (!initial.enableVerification) return { success: false, error: 'disabled' };
 
         // Cross-server sync visits enabled guilds where the person may not be a member.
         // Confirm membership before reporting any guild-specific problems to moderators.
@@ -60,9 +61,10 @@ async function prepareMember(
         const { user, guildOverride, identity } = await loadIdentity(userId, guild.id, change);
         if (change?.kind === 'create' && guildOverride) return { success: false, error: 'existing-override' };
 
-        // Bulk runs only manage linked profiles and complete overrides. This
-        // also excludes these members from a one-time removal of released roles.
-        if (bulk && identity.kind === 'unverified') return { success: false, error: 'unverified' };
+        // No unverified roles to add. Keep these members out of the sync totals.
+        if (bulk && identity.kind === 'unverified' && !initial.verificationRules?.unverified?.roles?.length) {
+            return { success: false, error: 'unverified' };
+        }
 
         const ban = await BanModel.findOne({
             guildId: guild.id,
@@ -87,7 +89,12 @@ async function prepareMember(
         if (bulk && config.updatedAt?.getTime() !== bulk.revision) return { success: false, error: 'settings-changed' };
         const rules = guildRoleRules(config, guild.roles.cache, { cleanup: bulk?.cleanup, unverified: identity.kind === 'unverified' });
         if (!rules.success) return rules;
-        const plan = calculateRolePlan({ identity, rules: rules.value, currentRoleIds: new Set(member.roles.cache.keys()) });
+        const plan = calculateRolePlan({
+            identity,
+            rules: rules.value,
+            currentRoleIds: new Set(member.roles.cache.keys()),
+            mode: bulk ? 'bulk' : 'individual',
+        });
         return {
             success: true,
             value: { member, plan, config: config.verificationRules, user, overrideCreator: guildOverride?.createdBy },

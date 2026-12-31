@@ -28,7 +28,7 @@ export class VerifyAll extends ChatCommand {
     constructor(client: Client) {
         super(client, {
             name: 'verifyall',
-            description: 'Review and sync roles for members with a linked account or complete override',
+            description: 'Review and sync roles for verified and unverified members',
             category: 'Admin',
             cooldownSeconds: 3600,
             cooldownMaxUses: 5,
@@ -64,18 +64,29 @@ export async function offerBulkSync(interaction: ChatInputCommandInteraction | M
         retired.length > 0 &&
         retired.length <= 40 &&
         retired.every(({ id }) => id !== guild.id && available.get(id)?.editable);
-    const lines = checked.success
-        ? [
-              `**Roles to sync**  ${roleMentions([...checked.value.managed.keys()], 40)}`,
-              'Sync applies to linked accounts and complete overrides. It can remove roles assigned manually.',
-          ]
-        : [describeProblem(checked, retired.length ? 15 : 20)];
+    const lines: string[] = [];
+    if (checked.success) {
+        const { unverifiedRoleIds } = checked.value;
+        const otherRoles = [...managed.keys()].filter((id) => !unverifiedRoleIds.includes(id));
+        lines.push('For linked accounts and complete overrides, sync can add or remove roles, including roles assigned manually.');
+        if (unverifiedRoleIds.length) {
+            lines.push(
+                `**Unverified roles**  ${roleMentions(unverifiedRoleIds, 40)}\nUnverified members get missing roles and keep all existing roles.`
+            );
+        }
+        if (otherRoles.length) {
+            const label = unverifiedRoleIds.length ? 'Other roles to sync' : 'Roles to sync';
+            lines.push(`**${label}**  ${roleMentions(otherRoles, 40)}`);
+        }
+    } else {
+        lines.push(describeProblem(checked, retired.length ? 15 : 20));
+    }
     if (retired.length) {
         const names = roleMentions(
             retired.map((role) => role.id),
             40
         );
-        const keep = canCleanUp ? 'Members keep these unless you choose **Sync and remove old roles**.' : 'Members keep these roles.';
+        const keep = canCleanUp ? '**Sync and remove old roles** removes these from verified members only.' : 'Members keep these roles.';
         lines.push(`**Removed from the rules**  ${names}\n${keep}`);
     }
     const embed = new EmbedBuilder().setTitle(title).setDescription(lines.join('\n\n'));
@@ -112,7 +123,8 @@ export async function offerBulkSync(interaction: ChatInputCommandInteraction | M
     const cleanup = choice.customId === 'cleanup' ? retired : [];
     const [current, roles] = await Promise.all([GuildConfigCache.fetchConfig(guild.id, true), guild.roles.fetch()]);
     if (
-        !choice.memberPermissions?.has(VERIFICATION_ADMIN_PERMISSIONS) ||
+        !choice.inCachedGuild() ||
+        !choice.member.permissions.has(VERIFICATION_ADMIN_PERMISSIONS) ||
         current.updatedAt?.getTime() !== revision ||
         !guildRoleRules(current, roles, { cleanup }).success
     ) {

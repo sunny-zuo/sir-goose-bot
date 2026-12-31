@@ -1,4 +1,8 @@
-import { Guild, RESTJSONErrorCodes } from 'discord.js';
+import { Guild, type GuildMember, RESTJSONErrorCodes, type Role } from 'discord.js';
+import { GuildMemberAddEventHandler } from '#src/events/guildMemberAddEventHandler';
+import { RoleUpdateEventHandler } from '#src/events/roleUpdateEventHandler';
+import { RoleDeleteEventHandler } from '#src/events/roleDeleteEventHandler';
+import { serializeVerificationRules } from '#util/verificationRules';
 import { MongoMemoryServer } from 'mongodb-memory-server-core';
 import { connect, connection } from 'mongoose';
 import GuildConfigModel from '#models/guildConfig.model';
@@ -199,19 +203,80 @@ describe('verification adapter', () => {
         expect(await assignGuildRoles(guild, discordId)).toMatchObject(preview);
     });
 
-    it('skips unverified members during all bulk runs, even one-time cleanup, but keeps configured join roles', async () => {
-        const { guild, add, remove, current } = discord('verified', 'SE', 'manual');
+    it('adds missing unverified roles once during a bulk sync, including with a partial override', async () => {
+        const { guild, member, current, add, remove } = discord(guildId);
+        await VerificationOverrideModel.create({ ...guildOverride, department: 'SE' });
         const revision = (await GuildConfigCache.fetchConfig(guild.id)).updatedAt?.getTime();
-        for (const cleanup of [[], [role('manual')]]) {
-            const result = await assignGuildRoles(guild, discordId, { kind: 'bulk', revision, cleanup });
-            expect(assignmentStatus(result)).toBe('skipped');
-            expect([...current.keys()]).toEqual(['verified', 'SE', 'manual']);
-        }
+        const request = { kind: 'bulk', revision, cleanup: [] } as const;
+        const result = await assignGuildRoles(guild, discordId, request);
+        expect(result).toMatchObject({ success: true, value: { selection: { kind: 'unverified' }, add: ['waiting'], remove: [] } });
+        expect(assignmentStatus(result)).toBe('changed');
+        expect([...current.keys()]).toEqual([guildId, 'waiting']);
+        expect(assignmentStatus(await assignGuildRoles(guild, discordId, request))).toBe('unchanged');
+        expect(add).toHaveBeenCalledTimes(1);
+        expect(remove).not.toHaveBeenCalled();
+        expect(member.setNickname).not.toHaveBeenCalled();
+    });
+
+    it('does not give unverified roles to banned members or members with an incomplete linked profile', async () => {
+        const { guild, add, remove } = discord();
+        const revision = (await GuildConfigCache.fetchConfig(guild.id)).updatedAt?.getTime();
+        const request = { kind: 'bulk', revision, cleanup: [] } as const;
+        const ban = await BanModel.create({ userId: discordId, guildId, uwid: profile.uwid, bannedBy: 'admin' });
+        expect(assignmentStatus(await assignGuildRoles(guild, discordId, request))).toBe('blocked');
+        await ban.deleteOne();
+        await UserModel.create({ ...profile, department: undefined });
+        expect(await assignGuildRoles(guild, discordId, request)).toMatchObject({ success: false, error: 'incomplete-profile' });
         expect(add).not.toHaveBeenCalled();
         expect(remove).not.toHaveBeenCalled();
-        current.clear();
-        await assignGuildRoles(guild, discordId);
-        expect([...current.keys()]).toEqual(['waiting']);
+    });
+
+    it.each([false, true])('keeps manual and released roles when adding unverified roles in bulk (cleanup = %s)', async (clean) => {
+        const { guild, add, remove, current } = discord('verified', 'SE', 'manual');
+        const revision = (await GuildConfigCache.fetchConfig(guild.id)).updatedAt?.getTime();
+        const result = await assignGuildRoles(guild, discordId, { kind: 'bulk', revision, cleanup: clean ? [role('manual')] : [] });
+        expect(result).toMatchObject({ success: true, value: { add: ['waiting'], remove: [] } });
+        expect([...current.keys()]).toEqual(['verified', 'SE', 'manual', 'waiting']);
+        expect(add).toHaveBeenCalledTimes(1);
+        expect(remove).not.toHaveBeenCalled();
+    });
+
+    it('grants unverified roles on join and removes them on sign-in even without a verified rule', async () => {
+        const config = await GuildConfigModel.findOne({ guildId }).orFail();
+        config.verificationRules = { baseYear: -1, rules: [], unverified: verificationRules.unverified };
+        await config.save();
+        const { guild, member, current, remove } = discord('manual');
+        const send = jest.fn().mockResolvedValue(undefined);
+        const joining = Object.assign(member, { send }) as unknown as GuildMember;
+        await new GuildMemberAddEventHandler({} as Client).execute(joining);
+        expect([...current.keys()]).toEqual(['manual', 'waiting']);
+        expect(send).not.toHaveBeenCalled();
+
+        await UserModel.create(profile);
+        await assignGuildRoles(guild, discordId, { kind: 'verify' });
+        expect([...current.keys()]).toEqual(['manual']);
+        expect(remove).toHaveBeenCalledTimes(1);
+    });
+
+    it('exports a renamed unverified role and stops writes when the role is deleted', async () => {
+        const { guild, roles, add, remove } = discord('manual');
+        const original = { ...roles.get('waiting'), guild } as Role;
+        const renamed = { ...original, name: 'Newcomer' } as Role;
+        const log = jest.spyOn(Modlog, 'logInfoMessage').mockResolvedValue(undefined);
+        await new RoleUpdateEventHandler({} as Client).updateVerificationRules(original, renamed);
+        const saved = await GuildConfigCache.fetchConfig(guild.id, true);
+        expect(JSON.parse(serializeVerificationRules(saved.verificationRules)).unverified.roles).toEqual(['Newcomer']);
+
+        roles.delete('waiting');
+        await new RoleDeleteEventHandler({} as Client).checkVerificationRules(renamed);
+        expect(log.mock.calls.at(-1)?.[2]).toContain('Newcomer');
+        expect(await assignGuildRoles(guild, discordId)).toMatchObject({
+            success: false,
+            error: 'unmanageable-roles',
+            missing: [{ id: 'waiting', name: 'Newcomer' }],
+        });
+        expect(add).not.toHaveBeenCalled();
+        expect(remove).not.toHaveBeenCalled();
     });
 
     it('includes members who qualify by override alone in a bulk run', async () => {

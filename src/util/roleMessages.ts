@@ -16,7 +16,7 @@ const problems = {
     'no-rules': 'This server has no verification rules configured.',
     'not-a-member': 'This user is outside the server. Their roles will sync if they rejoin.',
     bot: 'Bot accounts are skipped.',
-    unverified: 'Bulk sync skips unverified members.',
+    unverified: 'This server has no roles configured for unverified members.',
     banned: 'An active ban prevents role updates. Contact a server admin to appeal.',
     'existing-override': 'This user already has a server override. View or delete it with `/verifyoverride` first.',
     'incomplete-profile': 'The linked profile is incomplete. Try `/reverify` or contact support.',

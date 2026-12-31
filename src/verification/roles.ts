@@ -135,18 +135,23 @@ export function calculateRolePlan({
     identity,
     rules,
     currentRoleIds,
+    mode,
 }: {
     identity: Identity;
     rules: RoleRules;
     currentRoleIds: ReadonlySet<string>;
+    mode: 'individual' | 'bulk';
 }): RolePlan {
     const selected = selectRoles(identity, rules);
     const desiredIds = new Set(selected.desired);
     const desired = [...desiredIds];
+    // Bulk runs cannot distinguish manual verification from stale access.
+    // An explicit override revocation still uses the individual removal policy.
+    const addOnly = mode === 'bulk' && identity.kind === 'unverified';
     return {
         selection: selected.selection,
         desired,
         add: desired.filter((id) => !currentRoleIds.has(id)),
-        remove: [...currentRoleIds].filter((id) => rules.managed.has(id) && !desiredIds.has(id)),
+        remove: addOnly ? [] : [...currentRoleIds].filter((id) => rules.managed.has(id) && !desiredIds.has(id)),
     };
 }

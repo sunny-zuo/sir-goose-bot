@@ -1,11 +1,10 @@
 import { VERIFICATION_ADMIN_PERMISSIONS } from '#util/constants';
 import Client from '#src/Client';
-import { EmbedBuilder, ModalSubmitInteraction } from 'discord.js';
+import { EmbedBuilder, MessageFlags, ModalSubmitInteraction } from 'discord.js';
 import { ModalSubmitInteractionHandler } from './modalInteractionHandler';
 import GuildConfigModel from '#models/guildConfig.model';
 import { offerBulkSync } from '#commands/chat/verification/verifyall';
 import { parseRuleSet } from '#util/verificationRules';
-import { AdminConfigCache } from '#util/adminConfigCache';
 import { logger } from '#util/logger';
 import { releasedRoles } from '#services/guildRoleRules';
 import { roleMentions } from '#util/roleMessages';
@@ -21,14 +20,17 @@ export class VerifyRulesModalSubmitInteractionHandler implements ModalSubmitInte
 
     async execute(interaction: ModalSubmitInteraction): Promise<void> {
         if (!interaction.inCachedGuild()) return;
+        if (!interaction.member.permissions.has(VERIFICATION_ADMIN_PERMISSIONS)) {
+            await interaction.reply({
+                content: 'You need Manage Server and Manage Roles for the whole server. No rules changed.',
+                flags: MessageFlags.Ephemeral,
+            });
+            return;
+        }
         await interaction.deferReply();
 
         const { guild } = interaction;
-        const inputs = await Promise.all([
-            guild.roles.fetch(),
-            AdminConfigCache.getConfig(AdminConfigCache.FLAGS.ENABLE_UNVERIFIED_RULES, 'false'),
-            GuildConfigModel.findOne({ guildId: guild.id }),
-        ]).catch((error) => {
+        const inputs = await Promise.all([guild.roles.fetch(), GuildConfigModel.findOne({ guildId: guild.id })]).catch((error) => {
             logger.error(error, 'Could not load verification rule import settings');
             return null;
         });
@@ -37,13 +39,8 @@ export class VerifyRulesModalSubmitInteractionHandler implements ModalSubmitInte
             return;
         }
 
-        const [roles, flag, existing] = inputs;
-        const result = parseRuleSet(
-            interaction.fields.getTextInputValue('ruleStringInput'),
-            roles,
-            flag === 'true',
-            existing?.verificationRules
-        );
+        const [roles, existing] = inputs;
+        const result = parseRuleSet(interaction.fields.getTextInputValue('ruleStringInput'), roles, existing?.verificationRules);
         if (!result.success) {
             await interaction.editReply({
                 embeds: [new EmbedBuilder().setColor('Red').setTitle('Verification rule import failed').setDescription(result.error)],

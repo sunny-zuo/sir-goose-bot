@@ -5,7 +5,9 @@ import { Result } from '#types/index';
 import { parseRoles } from './verificationRoles';
 
 export function serializeVerificationRules(verificationRules: VerificationRules | undefined): string {
-    if (!verificationRules) {
+    // A new server can already have two empty lists from the Mongoose schema.
+    const unverified = verificationRules?.unverified?.roles;
+    if (!verificationRules || (!verificationRules.rules.length && !unverified?.length)) {
         return '';
     }
 
@@ -26,12 +28,7 @@ export function serializeVerificationRules(verificationRules: VerificationRules 
 
     const exportData: VerificationImportV2 = { v: 2, rules: serializedRules };
 
-    // include unverified roles if they exist
-    if (verificationRules.unverified?.roles && verificationRules.unverified.roles.length > 0) {
-        exportData.unverified = {
-            roles: verificationRules.unverified.roles.map((role) => role.name),
-        };
-    }
+    if (unverified?.length) exportData.unverified = { roles: unverified.map((role) => role.name) };
 
     return JSON.stringify(exportData);
 }
@@ -95,7 +92,6 @@ export function parseRule(
 export function parseRuleSet(
     text: string,
     guildRoles: Collection<Snowflake, Role>,
-    allowUnverified: boolean,
     existing?: VerificationRules
 ): Result<{ rules: VerificationRules; managed: RoleRules['managed'] }, string> {
     let imported: VerificationImportV2;
@@ -121,17 +117,10 @@ export function parseRuleSet(
         rules.rules.push(result.value);
     }
 
-    // The rule builder omits this section. Only an explicit roles array can change it.
-    const names = imported.unverified?.roles;
-    const previous = existing?.unverified?.roles ?? [];
-    if (names === undefined || !allowUnverified) {
-        if (names && (names.length !== previous.length || names.some((name, index) => name !== previous[index].name))) {
-            return { success: false, error: 'Unverified role editing is unavailable. Your existing rules have been preserved.' };
-        }
-        if (previous.length) rules.unverified = { roles: previous.map(({ id, name }) => ({ id, name })) };
-    } else if (names.length) {
-        const parsed = parseRoles(names, guildRoles);
-        if (!parsed.success) return parsed;
+    // Import the whole draft. The bot's compact export omits empty lists.
+    if (imported.unverified?.roles.length) {
+        const parsed = parseRoles(imported.unverified.roles, guildRoles);
+        if (!parsed.success) return { success: false, error: `I couldn’t save the unverified roles. ${parsed.error}` };
         rules.unverified = { roles: parsed.value };
     }
 
