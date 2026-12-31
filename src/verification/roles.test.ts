@@ -16,10 +16,10 @@ const config: VerificationRules = {
     unverified: { roles: [role('waiting')] },
 };
 
-function plan(identity: Identity, current: readonly string[] = [], input = config) {
+function plan(identity: Identity, current: readonly string[] = [], input = config, mode: 'individual' | 'bulk' = 'individual') {
     const rules = prepareRules(input);
     if (!rules.success) throw new Error(rules.error);
-    return calculateRolePlan({ identity, rules: rules.value, currentRoleIds: new Set(current) });
+    return calculateRolePlan({ identity, rules: rules.value, currentRoleIds: new Set(current), mode });
 }
 
 it('keeps usable role references for repairs without accepting an invalid ruleset for assignment', () => {
@@ -121,6 +121,25 @@ describe('rule selection', () => {
 });
 
 describe('role reconciliation', () => {
+    it('only adds missing unverified roles in bulk, even for a member with a manually assigned verified role', () => {
+        const input = { ...config, unverified: { roles: [role('shared'), role('waiting')] } };
+        const current = ['verified', 'se', 'shared', 'moderator'];
+        expect(plan(unverified, current, input, 'bulk')).toEqual({
+            selection: { kind: 'unverified' },
+            desired: ['shared', 'waiting'],
+            add: ['waiting'],
+            remove: [],
+        });
+        expect(plan(unverified, current, input).remove).toEqual(['verified', 'se']);
+    });
+
+    it('still removes stale roles from verified members during bulk sync, including when no rule matches', () => {
+        const current = ['waiting', 'verified', 'cs', 'manual'];
+        for (const identity of [se, { ...se, departments: ['Arts'] }]) {
+            expect(plan(identity, current, config, 'bulk')).toEqual(plan(identity, current));
+        }
+    });
+
     it('keeps shared and unrelated roles, removes stale grants and adds only missing roles', () => {
         expect(plan(se, ['verified', 'cs', 'waiting', 'moderator'])).toEqual({
             selection: { kind: 'matched', ruleIndex: 0 },

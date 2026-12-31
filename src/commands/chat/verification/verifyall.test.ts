@@ -20,7 +20,7 @@ import { verificationRulesMessage } from '#util/roleMessages';
 import GuildConfigModel from '#models/guildConfig.model';
 import UserModel from '#models/user.model';
 import * as assignments from '#services/roleAssignmentService';
-import { offerBulkSync } from './verifyall';
+import { offerBulkSync, VerifyAll } from './verifyall';
 
 jest.mock('#util/logger', () => ({ logger: { warn: jest.fn(), error: jest.fn(), info: jest.fn() } }));
 
@@ -120,8 +120,7 @@ describe('verification configuration and bulk confirmations', () => {
         const prompt = interaction.editReply.mock.calls[0][0].embeds[0].toJSON();
         expect(prompt.description).toContain('**Unverified roles**  <@&old>');
         expect(prompt.description.match(/<@&old>/g)).toHaveLength(1);
-        expect(prompt.description).toContain('skips unverified members');
-        expect(prompt.description).toContain('removes these roles from verified members');
+        expect(prompt.description).toContain('keep all existing roles');
         expect(add).not.toHaveBeenCalled();
         expect(remove).toHaveBeenCalledWith('old', expect.any(String));
         expect(reports()[1].description).toContain('Updated 1 member.');
@@ -480,7 +479,45 @@ describe('verification configuration and bulk confirmations', () => {
         expect(description).not.toContain(legacy.id);
     });
 
-    it('shows progress without including unverified members in cleanup or success totals', async () => {
+    it('/verifyall adds unverified roles alongside manual verification without removing any roles', async () => {
+        const config = await GuildConfigModel.findOne({ guildId }).orFail();
+        config.verificationRules!.unverified = { roles: [currentRole] };
+        await config.save();
+        const { interaction, members, member, add, remove, reports } = request('sync');
+        const unlinked = { ...member, id: '2', roles: { ...member.roles, add: jest.fn(), remove: jest.fn() } };
+        members.set(unlinked.id, unlinked);
+
+        await new VerifyAll({} as Client).execute(interaction as unknown as ChatInputCommandInteraction);
+        expect(add).not.toHaveBeenCalled();
+        expect(remove).not.toHaveBeenCalled();
+        expect(unlinked.roles.add).toHaveBeenCalledWith('current', expect.any(String));
+        expect(unlinked.roles.remove).not.toHaveBeenCalled();
+        expect(reports()[1].description).toContain('Updated 1 member. 1 already up to date.');
+    });
+
+    it.each(['skip', 'sync', 'cleanup'])('only cleans up verified members after importing unverified roles (%s)', async (action) => {
+        const { interaction, members, member, add, remove, reports } = request(action);
+        const unlinked = { ...member, id: '2', roles: { ...member.roles, add: jest.fn(), remove: jest.fn() } };
+        members.set(unlinked.id, unlinked);
+        interaction.fields.getTextInputValue.mockReturnValue(JSON.stringify({ v: 2, rules: [], unverified: { roles: ['Current'] } }));
+        await new VerifyRulesModalSubmitInteractionHandler({} as Client).execute(interaction as unknown as ModalSubmitInteraction);
+
+        const prompt = interaction.editReply.mock.calls[0][0].embeds[0].toJSON();
+        expect(prompt.description).toContain('verified members only');
+        expect(add).not.toHaveBeenCalled();
+        expect(remove).toHaveBeenCalledTimes(action === 'cleanup' ? 1 : 0);
+        if (action === 'cleanup') expect(remove).toHaveBeenCalledWith('old', expect.any(String));
+        expect(unlinked.roles.remove).not.toHaveBeenCalled();
+        if (action === 'skip') {
+            expect(unlinked.roles.add).not.toHaveBeenCalled();
+            expect(reports()).toHaveLength(0);
+        } else {
+            expect(unlinked.roles.add).toHaveBeenCalledWith('current', expect.any(String));
+            expect(reports()[1].description).toContain(action === 'cleanup' ? 'Updated 2 members.' : 'Updated 1 member.');
+        }
+    });
+
+    it('skips unverified members in cleanup and success totals when no unverified roles are configured', async () => {
         const { interaction, members, member, add, remove, reports, choice } = request('cleanup');
         members.set('2', { ...member, id: '2' });
         const clock = jest.spyOn(Date, 'now');

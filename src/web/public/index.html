@@ -58,7 +58,7 @@
       <div class="unverified">
         <div>
           <h2>Unverified roles</h2>
-          <p>Assigned on join until verification.</p>
+          <p>Assigned on join or sync.</p>
         </div>
         <div id="unverified-roles" class="roles"></div>
         <button id="edit-unverified" class="link" aria-label="Edit unverified roles"><svg aria-hidden="true"><use href="assets/icons.svg#edit"></use></svg>Edit</button>
@@ -223,7 +223,7 @@
     <p>The copy icon opens an editable copy. <strong>Add copy</strong> places it above the original. Drag a rule to reorder it or select the six dots to choose a position.</p>
     <p>A <strong>Skipped</strong> rule never applies. Select an underlined rule number to see which rule takes priority.</p>
     <h3>Unverified roles</h3>
-    <p>Unverified members get these roles on join. When they verify, they keep only the ones their matching rule grants. These roles also apply after the last qualifying override is removed. Bulk updates skip unverified members.</p>
+    <p>Bulk updates give unverified members any missing roles and keep their existing ones. When they verify, only their first matching rule applies.</p>
     <h3>Apply changes</h3>
     <p>Export and paste into <code>/verifyrules</code> → <strong>Update Rules</strong>. Use exact role names and review removals before syncing. Sir Goose can remove roles assigned by hand.</p>
     <a class="setup" href="https://sir-goose.notion.site/sir-goose/Setting-Up-Verification-0f309b2a00fc4e198b5f2182d2452fcd" target="_blank" rel="noopener noreferrer">Setup guide</a>

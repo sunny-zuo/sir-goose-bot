@@ -28,7 +28,7 @@ export class VerifyAll extends ChatCommand {
     constructor(client: Client) {
         super(client, {
             name: 'verifyall',
-            description: 'Review and sync roles for members with a linked account or complete override',
+            description: 'Review and sync roles for verified and unverified members',
             category: 'Admin',
             cooldownSeconds: 3600,
             cooldownMaxUses: 5,
@@ -68,11 +68,10 @@ export async function offerBulkSync(interaction: ChatInputCommandInteraction | M
     if (checked.success) {
         const { unverifiedRoleIds } = checked.value;
         const otherRoles = [...managed.keys()].filter((id) => !unverifiedRoleIds.includes(id));
-        lines.push('Sync applies to linked accounts and complete overrides. It can remove roles assigned manually.');
+        lines.push('For linked accounts and complete overrides, sync can add or remove roles, including roles assigned manually.');
         if (unverifiedRoleIds.length) {
             lines.push(
-                `**Unverified roles**  ${roleMentions(unverifiedRoleIds, 40)}\n` +
-                    'This sync skips unverified members. It removes these roles from verified members unless their first matching rule grants them.'
+                `**Unverified roles**  ${roleMentions(unverifiedRoleIds, 40)}\nUnverified members get missing roles and keep all existing roles.`
             );
         }
         if (otherRoles.length) {
@@ -87,7 +86,7 @@ export async function offerBulkSync(interaction: ChatInputCommandInteraction | M
             retired.map((role) => role.id),
             40
         );
-        const keep = canCleanUp ? 'Members keep these unless you choose **Sync and remove old roles**.' : 'Members keep these roles.';
+        const keep = canCleanUp ? '**Sync and remove old roles** removes these from verified members only.' : 'Members keep these roles.';
         lines.push(`**Removed from the rules**  ${names}\n${keep}`);
     }
     const embed = new EmbedBuilder().setTitle(title).setDescription(lines.join('\n\n'));

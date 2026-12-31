@@ -93,7 +93,7 @@ async function reportDeletion(
     result: RolePreview
 ): Promise<void> {
     let status = result.success ? `Current verification roles: ${roleMentions(result.value.desired) || 'none'}.` : describeProblem(result);
-    // Once the override is gone this member may no longer be eligible for bulk sync.
+    // Bulk sync cannot remove stale access from an unverified member.
     if (!result.success && result.error !== 'not-a-member' && result.error !== 'bot') {
         status += ' Check this member’s roles manually.';
     }

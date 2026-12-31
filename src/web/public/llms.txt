@@ -90,10 +90,10 @@ Repeat shared roles in each matching rule. Put specific rules first and
 use a catch-all last only when requested. Members who verify without a match
 get no verification roles. A complete override also qualifies.
 
-Unverified roles apply on join and when a member loses their last qualifying
-override. Bulk updates skip unverified members. Use dedicated roles. A sync
-can remove listed roles granted by hand. Existing holders keep roles dropped
-from the rules by default.
+Unverified roles apply on join, during bulk sync and after the last qualifying
+override is removed. Bulk sync only adds missing roles for unverified members,
+even during cleanup. For verified members it can remove roles granted by hand.
+Use dedicated roles. Existing holders keep roles dropped from the rules by default.
 
 ## Examples
 
