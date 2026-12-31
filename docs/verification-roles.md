@@ -43,9 +43,10 @@ A member who moves from SE to CS keeps Verified, loses SE and SE 2028, and keeps
 ### Changing rules
 
 1. Open `/verifyrules` or **View Rules** in `/config`. Import the complete JSON into the [rule builder](https://sebot.sunnyzuo.com/). Use unique Discord role names. Sir Goose tracks the roles by ID after import.
-2. Find a department by program, abbreviation or code. **Starts with** lets you choose or type a prefix. For example, `ENG/` covers Engineering except Software Engineering, which uses `VPA/Software Engineering`. **Contains** looks for text anywhere in the department code. Drag rules or use the arrow buttons to put specific rules first. Check a department and start year with **Test rules**.
-3. Set **Unverified roles** for people who join before verifying. You can use them without any verified rules. When someone verifies, Sir Goose removes these roles unless their first matching rule also grants them. Unrelated roles stay untouched.
-4. Export and paste the JSON in `/verifyrules` → **Update Rules**. This replaces all rules, including unverified roles. Both a missing `unverified` section and `"unverified":{"roles":[]}` clear that list. Include at least one verified rule or unverified role. The bot preserves nickname settings.
+2. Find a department by program, abbreviation or code. **Starts with** lets you choose or type a prefix. For example, `ENG/` covers Engineering except Software Engineering, which uses `VPA/Software Engineering`. **Contains** looks for text anywhere in the department code. Check a department and start year with **Test rules**.
+3. Put specific rules first. Drag a row, select its grip to enter a position, or focus the grip and use the up and down arrow keys. On a touchscreen, hold the row before dragging or drag the grip directly. **Skipped** means earlier rules already cover every department and start year that rule could match. The builder keeps those rules in the export.
+4. Set **Unverified roles** for people who join before verifying. You can use them without any verified rules. When someone verifies, Sir Goose removes these roles unless their first matching rule also grants them. Unrelated roles stay untouched.
+5. Export and paste the JSON in `/verifyrules` → **Update Rules**. This replaces all rules, including unverified roles. Both a missing `unverified` section and `"unverified":{"roles":[]}` clear that list. Include at least one verified rule or unverified role. The bot preserves nickname settings.
 
 ### Syncing roles after a change
 

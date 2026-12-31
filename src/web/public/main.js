@@ -1,11 +1,12 @@
-import { canExport, example, firstMatch, matchesEveryone, moveRule } from "./rules.js";
+import { canExport, example, firstMatch, moveRule, ruleCoverage } from "./rules.js";
 import { openEditor } from "./editor.js";
 import { describeDepartment, preparePicker } from "./picker.js";
-import { enableReorder } from "./reorder.js";
+import { enableReorder, openMove } from "./reorder.js";
 import { copyPrompt, openExport, openImport } from "./transfer.js";
 import { confirmRemoval, get, renderRoles } from "./ui.js";
 let draft = { v: 2, rules: [], unverified: { roles: [] } };
 const list = get('rules');
+const numbers = new Intl.ListFormat('en');
 const testDialog = get('test-dialog');
 const testDepartment = get('test-dept');
 let sample = { match: 'exact', department: example.rules[0].department };
@@ -20,17 +21,12 @@ function move(from, to) {
     const rules = moveRule(draft.rules, from, to);
     if (rules === draft.rules)
         return;
-    render({ ...draft, rules });
-    const row = list.children[to];
-    const action = to < from ? 'up' : 'down';
-    const button = row.querySelector(`[data-action="${action}"]:enabled, [data-action="edit"]`);
-    button?.focus({ preventScroll: true });
-    row.scrollIntoView({ block: 'nearest' });
+    render({ ...draft, rules }, to, 'move');
     get('announcement').textContent = `Rule ${from + 1} moved to position ${to + 1}.`;
 }
 function renderList() {
     const { rules } = draft;
-    const fallback = rules.findIndex(matchesEveryone);
+    const coverage = ruleCoverage(rules);
     const template = get('rule-row');
     list.replaceChildren();
     rules.forEach((rule, index) => {
@@ -45,10 +41,13 @@ function renderList() {
         year.dataset.match = rule.yearMatch;
         year.textContent = rule.yearMatch === 'all' ? 'Any year' : `${{ equal: '', upper: 'Before ', lower: 'After ' }[rule.yearMatch]}${rule.year}`;
         renderRoles(row.querySelector('.roles'), rule.roles);
-        if (fallback >= 0 && fallback < index) {
+        const covering = coverage[index].map((i) => String(i + 1));
+        if (covering.length) {
             const warning = row.querySelector('.warning');
             warning.hidden = false;
-            warning.textContent = `Move above rule ${fallback + 1} to apply.`;
+            const label = covering.length === 1 ? 'rule' : 'rules';
+            warning.textContent = `Skipped · Covered by ${label} ${numbers.format(covering)}`;
+            warning.title = 'This rule never applies. Move it earlier or change the conditions.';
         }
         function action(name, label, onClick) {
             const button = row.querySelector(`[data-action="${name}"]`);
@@ -56,8 +55,9 @@ function renderList() {
             button.onclick = onClick;
             return button;
         }
-        action('up', `Move rule ${number} up`, () => move(index, index - 1)).disabled = index === 0;
-        action('down', `Move rule ${number} down`, () => move(index, index + 1)).disabled = index === rules.length - 1;
+        const grip = action('move', `Move rule ${number}`, () => openMove(index, rules.length, move));
+        grip.title = 'Drag to reorder or click to choose a position';
+        grip.disabled = rules.length === 1;
         action('edit', `Edit rule ${number}`, () => openEditor(draft, index, render));
         action('remove', `Remove rule ${number}`, () => {
             confirmRemoval(`Remove rule ${number}?`, 'Members will use the next matching rule, if any.', () => {
@@ -83,10 +83,11 @@ function render(next, position, action = 'edit') {
     renderList();
     if (position !== undefined) {
         const row = list.rows[position];
-        const button = row.querySelector(`[data-action="${action}"]:enabled, [data-action="edit"]`);
+        const button = row.querySelector(`[data-action="${action}"]`);
         button?.focus({ preventScroll: true });
         row.scrollIntoView({ block: 'nearest' });
-        row.classList.add('recent');
+        if (action === 'edit')
+            row.classList.add('recent');
     }
 }
 for (const button of document.querySelectorAll('[data-close]')) {

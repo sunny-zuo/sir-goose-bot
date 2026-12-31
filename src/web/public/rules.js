@@ -88,6 +88,19 @@ export function parseRules(text) {
         throw new Error('Include at least one rule or unverified role.');
     return result;
 }
+function matchesDepartment(rule, value) {
+    const subject = rule.department.toLowerCase();
+    switch (rule.match) {
+        case 'anything':
+            return true;
+        case 'exact':
+            return value === subject;
+        case 'begins':
+            return value.startsWith(subject);
+        case 'contains':
+            return value.includes(subject);
+    }
+}
 export function firstMatch(rules, department, entranceYear) {
     const name = department.toLowerCase();
     return rules.findIndex((rule) => {
@@ -98,25 +111,72 @@ export function firstMatch(rules, department, entranceYear) {
             return false;
         if (rule.yearMatch === 'lower' && entranceYear <= rule.year)
             return false;
-        const subject = rule.department.toLowerCase();
-        switch (rule.match) {
-            case 'anything':
-                return true;
-            case 'exact':
-                return name === subject;
-            case 'begins':
-                return name.startsWith(subject);
-            case 'contains':
-                return name.includes(subject);
-        }
+        return matchesDepartment(rule, name);
     });
 }
-export function matchesEveryone(rule) {
-    return rule.match === 'anything' && rule.yearMatch === 'all';
+// A prefix can have any suffix. A contains match can also have text before it.
+// Never assume the picker lists every possible department or custom roster.
+function coversDepartment(earlier, later) {
+    if (earlier.match === 'anything')
+        return true;
+    if (later.match === 'anything')
+        return false;
+    if (earlier.match === 'exact' && later.match !== 'exact')
+        return false;
+    if (earlier.match === 'begins' && later.match === 'contains')
+        return false;
+    return matchesDepartment(earlier, later.department.toLowerCase());
+}
+function yearRange(rule) {
+    switch (rule.yearMatch) {
+        case 'all': return { first: -Infinity, last: Infinity };
+        case 'equal': return { first: rule.year, last: rule.year };
+        case 'upper': return { first: -Infinity, last: rule.year - 1 };
+        case 'lower': return { first: rule.year + 1, last: Infinity };
+    }
+}
+// Earlier rules must cover the entire department condition and leave no gap in the start years.
+function coveredBy(target, earlier) {
+    const years = yearRange(target);
+    const ranges = [];
+    for (const { rule, index } of earlier) {
+        if (!coversDepartment(rule, target))
+            continue;
+        const { first, last } = yearRange(rule);
+        if (first <= years.first && last >= years.last)
+            return [index];
+        if (first <= years.last && last >= years.first)
+            ranges.push({ first, last, index });
+    }
+    // Several rules can cover consecutive start years together.
+    ranges.sort((a, b) => a.first - b.first || b.last - a.last);
+    const covering = [];
+    let nextYear = years.first;
+    for (const range of ranges) {
+        if (range.first > nextYear)
+            break;
+        if (range.last < nextYear)
+            continue;
+        covering.push(range.index);
+        if (range.last >= years.last)
+            return covering.sort((a, b) => a - b);
+        nextYear = range.last + 1;
+    }
+    return [];
+}
+// Point warnings at rules that can actually win, never at another skipped rule.
+export function ruleCoverage(rules) {
+    const reachable = [];
+    return rules.map((rule, index) => {
+        const covering = coveredBy(rule, reachable);
+        if (covering.length === 0)
+            reachable.push({ rule, index });
+        return covering;
+    });
 }
 // New, specific rules go before a final "everyone" rule. Never reorder an imported list.
 export function insertionIndex(rules) {
-    const fallback = rules.findIndex(matchesEveryone);
+    const fallback = rules.findIndex((rule) => rule.match === 'anything' && rule.yearMatch === 'all');
     return fallback < 0 ? rules.length : fallback;
 }
 export function moveRule(rules, from, to) {

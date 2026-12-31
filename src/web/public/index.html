@@ -72,21 +72,35 @@
   <template id="rule-row">
     <tr>
       <th scope="row">
-        <span class="order"><span class="grip" aria-hidden="true" title="Drag to reorder"></span><span><span class="mobile">Rule </span><span class="number"></span></span></span>
+        <span class="order">
+          <button type="button" class="grip" data-action="move" aria-haspopup="dialog" aria-keyshortcuts="ArrowUp ArrowDown"></button>
+          <span><span class="mobile">Rule </span><span class="number"></span></span>
+        </span>
       </th>
       <td class="department"><span></span><p class="warning" hidden></p></td>
       <td class="year"></td>
       <td><div class="roles"></div></td>
       <td>
         <div class="row-actions">
-          <button data-action="up"><svg aria-hidden="true"><use href="assets/icons.svg#up"></use></svg></button>
-          <button data-action="down"><svg aria-hidden="true"><use href="assets/icons.svg#down"></use></svg></button>
           <button data-action="edit"><svg aria-hidden="true"><use href="assets/icons.svg#edit"></use></svg></button>
           <button data-action="remove"><svg aria-hidden="true"><use href="assets/icons.svg#remove"></use></svg></button>
         </div>
       </td>
     </tr>
   </template>
+
+  <dialog id="move-dialog" aria-labelledby="move-title">
+    <form id="move-form">
+      <h2 id="move-title"></h2>
+      <label>New position <span id="position-range"></span>
+        <input type="number" id="position" inputmode="numeric" min="1" required autofocus>
+      </label>
+      <div class="actions">
+        <button class="button" type="button" data-close>Cancel</button>
+        <button class="button primary">Move</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="editor" aria-labelledby="editor-title">
     <form id="edit-form">
@@ -203,6 +217,7 @@
     <p>Editing an existing server? Import the full rules from <code>/verifyrules</code> first.</p>
     <h3>Verified members</h3>
     <p>Put specific rules first. The department and start year must both match. Include every role to assign in that rule.</p>
+    <p>Drag a rule to reorder it. You can also select its grip to enter a position or use the up and down arrow keys. A rule covered by earlier rules never applies.</p>
     <h3>Unverified roles</h3>
     <p>Members get these roles on join and lose them when they verify. They also apply after the last qualifying override is removed. Bulk updates skip unverified members.</p>
     <h3>Apply changes</h3>

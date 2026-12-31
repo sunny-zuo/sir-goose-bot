@@ -44,7 +44,6 @@ button, .button { flex: none; font-weight: 540; border-radius: 6px; min-height: 
 .button.primary { color: white; background: var(--indigo); border-color: var(--indigo); }
 .button.primary:hover:enabled { background: var(--hover); border-color: var(--hover); }
 .button.danger, .button.danger:hover:enabled { color: white; background: #b91c1c; border-color: #b91c1c; }
-.warning { color: #92400e; }
 
 /* Builder */
 .wrap { width: min(1088px, 100% - 80px); margin-inline: auto; }
@@ -85,12 +84,13 @@ main { padding-bottom: 60px; }
 table { border-collapse: collapse; width: 100%; table-layout: fixed; text-align: left; }
 th, td { padding: 19px 12px; border-top: 1px solid var(--line); overflow-wrap: anywhere; vertical-align: middle; }
 th:first-child { padding-left: 24px; width: 90px; }
-th:nth-child(2) { width: 28%; }
+th:nth-child(2) { width: 31%; }
 th:nth-child(3) { width: 16%; }
-th:last-child, td:last-child { width: 170px; text-align: right; padding-right: 15px; }
+th:last-child, td:last-child { width: 100px; text-align: right; padding-right: 15px; }
 thead th { padding-block: 11px; font-weight: 570; color: #4b5563; background: #f5f7fb; font-size: 13px; }
 tbody tr:nth-child(even) { background: #fafbff; }
 tbody tr:hover { background: #f2f4ff; }
+tbody tr:not(:only-child) { cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 tbody th { font-size: 14px; color: var(--muted); font-weight: 540; font-variant-numeric: tabular-nums; }
 .order { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
 .grip {
@@ -102,6 +102,7 @@ tbody th { font-size: 14px; color: var(--muted); font-weight: 540; font-variant-
   background: radial-gradient(circle, currentColor 1.45px, transparent 1.65px) 0 0 / 6px 6px;
 }
 tr:only-child .grip { visibility: hidden; }
+.grip:focus-visible { outline-offset: 0; }
 .grip:hover { color: var(--hover); background: #e6e9ff; }
 tbody tr.dragging {
   position: relative; z-index: 1; background: #f2f4ff; outline: 1px solid #a5b4fc;
@@ -115,12 +116,15 @@ body:has(.dragging), body:has(.dragging) * { cursor: grabbing; user-select: none
 }
 tbody tr { scroll-margin: 16px; }
 .department span { font-weight: 540; }
-.warning { font-size: 13px; margin-top: 5px; }
+.warning { color: #92400e; }
+.department .warning {
+  width: fit-content; margin-top: 5px; padding: 2px 7px; border-radius: 5px;
+  background: #fef3d5; color: #884205; font-size: 12px; font-weight: 550;
+}
 .row-actions { gap: 1px; }
 .row-actions button, .dialog-title button { width: 34px; color: var(--muted); }
 .row-actions button:enabled:hover, .dialog-title button:hover { color: var(--hover); background: #e6e9ff; }
 .row-actions button[data-action="remove"]:hover { background: #fee2e2; color: #b91c1c; }
-.row-actions button:disabled { color: #c2c8d3; }
 .roles { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .role {
   display: inline-flex; align-items: center; gap: 7px; max-width: 100%; overflow-wrap: anywhere;
@@ -200,6 +204,9 @@ dialog:has(#picker:popover-open) :is(.pick, #prefixes):not([hidden]) { border-co
 #edit-roles:not(:empty), #test-roles:not(:empty) { margin-top: 12px; }
 #edit-roles .role { padding-right: 4px; }
 #test-dialog label + label, #confirm-note, .file-row { margin-top: 15px; }
+#move-dialog { width: min(340px, 100% - 32px); }
+#move-dialog label { margin-top: 18px; }
+#position-range { font-weight: 400; color: var(--muted); }
 #result { margin-top: 18px; padding: 15px; background: #f2f4ff; border-radius: 7px; }
 #export-status { margin: 12px 0; color: var(--ink); }
 #download { margin-right: auto; }
@@ -207,6 +214,7 @@ dialog:has(#picker:popover-open) :is(.pick, #prefixes):not([hidden]) { border-co
 .hint, [role="alert"], #copy-status, #prompt-status { margin-top: 9px; }
 .hint { font-size: 13px; }
 [role="alert"] { color: #b91c1c; font-weight: 510; overflow-wrap: anywhere; }
+#help-dialog p + p { margin-top: 8px; }
 .setup { display: inline-block; margin-top: 10px; }
 .assist { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 17px; }
 
@@ -214,7 +222,7 @@ dialog:has(#picker:popover-open) :is(.pick, #prefixes):not([hidden]) { border-co
 @media (max-width: 880px) {
   .wrap { width: calc(100% - 44px); }
   th:first-child { padding-left: 16px; width: 75px; }
-  th:nth-child(2) { width: 24%; }
+  th:nth-child(2) { width: 29%; }
   th:nth-child(3) { width: 18%; }
   .list-heading, .unverified { padding-inline: 16px; }
 }

@@ -119,6 +119,8 @@ Only assign an unverified role. This removes all rules for verified members.
 ## Before returning the draft
 
 Check the first match for each requested case, including boundary years.
+If earlier rules already cover every department and start year matched by a
+later rule, it can never apply. Put specific cases before broader groups.
 Check the unverified roles. Keep the JSON within Discord’s 4,000-character
 paste limit. If it won't fit, ask the admin which rules to combine. Never
 silently drop rules or split a ruleset into separate imports.
