@@ -42,12 +42,18 @@ For Microsoft sign-in, set `TENANT_ID`, `CLIENT_ID`, `CLIENT_SECRET` and `SERVER
 
 ### Development checks
 
-```sh
-npm run typecheck
-npm run lint
-npm test -- --runInBand
-npm run build
-```
+Run `npm run check` to typecheck, lint, run the tests, build and load the compiled Discord client. These checks work without a `.env` file, Discord token or running database.
+
+On Windows with fnm, run `fnm install` in the checkout to install the pinned Node version. If your shell uses a different default, run `fnm exec --using=.nvmrc npm.cmd ci` and `fnm exec --using=.nvmrc npm.cmd run check`. This leaves the default unchanged.
+
+| Task | Command |
+| --- | --- |
+| Run one test file | `npm test -- --runInBand --runTestsByPath src/verification/roles.test.ts` |
+| Check types or lint | `npm run typecheck` or `npm run lint` |
+| Run all tests | `npm test -- --runInBand` |
+| Build and check command registration without logging in | `npm run check:client` |
+
+CI runs the same client check in the production image with networking disabled.
 
 The tests use temporary MongoDB instances and simulated Discord and Microsoft requests. The first run downloads a MongoDB binary. Set `MONGOMS_SYSTEM_BINARY` and `MONGOMS_VERSION` to use a local binary. Use `npm test` so Jest can load the MongoDB driver's dynamic imports. The production build excludes tests.
 

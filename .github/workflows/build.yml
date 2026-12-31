@@ -42,12 +42,4 @@ jobs:
             - name: Check runtime and load commands without connecting to Discord
               run: |
                   test "$(docker run --rm sir-goose:ci node -p process.versions.node)" = "$(cat .nvmrc)"
-                  docker run --rm --network none sir-goose:ci node -e "
-                    const assert = require('node:assert/strict');
-                    const { Events } = require('discord.js');
-                    const Client = require('./dist/Client').default;
-                    const client = new Client({ intents: [] });
-                    assert.equal(client.listenerCount(Events.ClientReady), 1);
-                    assert(client.chatCommands.has('verify'));
-                    client.destroy();
-                  "
+                  docker run --rm --network none -i sir-goose:ci node - < scripts/check-client.cjs
