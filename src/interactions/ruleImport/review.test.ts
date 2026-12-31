@@ -68,7 +68,9 @@ function review(text = serializeVerificationRules(reordered)) {
         isUserSelectMenu: () => false,
         update: jest.fn(),
         deferUpdate: jest.fn(),
-        editReply: jest.fn(),
+        editReply: jest.fn().mockResolvedValue({
+            awaitMessageComponent: jest.fn().mockRejectedValue({ code: DiscordjsErrorCodes.InteractionCollectorError }),
+        }),
     };
     const message = { attachments: new Collection([['900', { id: '900' }]]), awaitMessageComponent: jest.fn().mockResolvedValue(action) };
     const interaction = {
@@ -200,10 +202,10 @@ it('keeps the selected member and page across navigation without another lookup 
     const initial = interaction.editReply.mock.calls[0][0];
     expect(initial.files[0].attachment.toString()).toContain('#18');
     expect(initial.components[0].toJSON().components).toMatchObject([
-        { label: 'First', disabled: true },
-        { label: 'Previous', disabled: true },
-        { label: 'Next', disabled: false },
-        { label: 'Last', disabled: false },
+        { label: 'Next', custom_id: 'rulePageNext', disabled: false },
+        { label: 'Prev', custom_id: 'rulePagePrevious', disabled: true },
+        { label: 'First', custom_id: 'rulePageFirst', disabled: true },
+        { label: 'Last', custom_id: 'rulePageLast', disabled: false },
     ]);
     const edits = [next.update, selection.editReply, last.update, previous.update, first.update].map((edit) => edit.mock.calls[0][0]);
     const descriptions = edits.map((edit) => edit.embeds[0].toJSON().description);
@@ -214,7 +216,12 @@ it('keeps the selected member and page across navigation without another lookup 
         expect.stringMatching(/Page 3 of 4.*Simulated roles for <@2>/s),
         expect.stringMatching(/Page 1 of 4.*Simulated roles for <@2>/s),
     ]);
-    expect(edits[2].components[0].toJSON().components.slice(-2)).toMatchObject([{ disabled: true }, { disabled: true }]);
+    expect(edits[2].components[0].toJSON().components).toMatchObject([
+        { disabled: true },
+        { disabled: false },
+        { disabled: false },
+        { disabled: true },
+    ]);
     for (const edit of edits) {
         expect(edit.allowedMentions).toEqual({ parse: [] });
         expect(edit.files).toBeUndefined();
@@ -423,8 +430,15 @@ it('checks the restored role again at confirmation', async () => {
 it('preserves the backup on a no-op and restores by ID after a rename, never by a recycled name', async () => {
     await review().submit();
     const identical = review();
+    identical.message.awaitMessageComponent.mockRejectedValueOnce({ code: DiscordjsErrorCodes.InteractionCollectorError });
     await identical.submit();
-    expect(identical.message.awaitMessageComponent).not.toHaveBeenCalled();
+    const receipt = identical.interaction.editReply.mock.calls[0][0];
+    expect(receipt.embeds[0].toJSON().title).toContain('already saved');
+    expect(receipt.components[0].toJSON().components).toMatchObject([{ custom_id: 'enableVerification' }]);
+    const expired = identical.interaction.editReply.mock.calls[1][0];
+    expect(expired.components).toEqual([]);
+    expect(expired.embeds[0].toJSON().description).toContain('/config');
+    expect((await GuildConfigCache.fetchConfig(guildId, true)).enableVerification).toBe(false);
 
     const missing = review();
     missing.roles.delete('20');

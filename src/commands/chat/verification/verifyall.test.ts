@@ -308,6 +308,8 @@ describe('verification configuration and bulk confirmations', () => {
             { $set: { enableVerification, 'verificationRules.baseYear': -1, 'verificationRules.rules': [...previous.rules, brokenRule] } }
         );
         const { interaction, save, prompt, add, remove } = request('cleanup');
+        if (!enableVerification)
+            prompt.awaitMessageComponent.mockRejectedValueOnce({ code: DiscordjsErrorCodes.InteractionCollectorError });
         const handler = new VerifyRulesModalSubmitInteractionHandler({} as Client);
         await handler.execute(interaction as unknown as ModalSubmitInteraction);
 
@@ -319,7 +321,7 @@ describe('verification configuration and bulk confirmations', () => {
             expect(remove).toHaveBeenCalledWith('old', expect.any(String));
             expect(add).toHaveBeenCalledWith('current', expect.any(String));
         } else {
-            expect(prompt.awaitMessageComponent).not.toHaveBeenCalled();
+            expect(prompt.awaitMessageComponent).toHaveBeenCalledTimes(1);
             expect(description).not.toContain('<@&current>');
             expect(remove).not.toHaveBeenCalled();
             expect(add).not.toHaveBeenCalled();
@@ -489,30 +491,111 @@ describe('verification configuration and bulk confirmations', () => {
         expect(prompt.awaitMessageComponent).not.toHaveBeenCalled();
     });
 
-    it('explains which role leaves verification when saving while disabled', async () => {
+    it.each(['skip', 'sync'])(
+        'enables verification from the private receipt and waits for an explicit sync decision (%s)',
+        async (action) => {
+            await GuildConfigModel.deleteMany({});
+            const { interaction, save, prompt, add, remove, reports } = request(action);
+            const enable = { ...save, customId: 'enableVerification', editReply: jest.fn().mockResolvedValue(prompt) };
+            const receipt = { awaitMessageComponent: jest.fn().mockResolvedValue(enable) };
+            save.editReply.mockResolvedValueOnce(receipt);
+            await new VerifyRulesModalSubmitInteractionHandler({} as Client).execute(interaction as unknown as ModalSubmitInteraction);
+
+            const saved = save.editReply.mock.calls[0][0];
+            expect(saved.embeds[0].toJSON().title).toBe('Rules saved');
+            expect(saved.components[0].toJSON().components).toMatchObject([
+                { custom_id: 'enableVerification', label: 'Enable verification' },
+            ]);
+            const { filter } = receipt.awaitMessageComponent.mock.calls[0][0];
+            expect(filter({ user: { id: 'other' } })).toBe(false);
+            expect(filter(interaction)).toBe(true);
+            const enabled = enable.editReply.mock.calls[0][0];
+            expect(enabled.embeds[0].toJSON().title).toBe('Verification enabled');
+            expect(enabled.components[0].toJSON().components).toMatchObject([{ label: 'Sync now' }, { label: 'Done' }]);
+            for (const refresh of [false, true]) {
+                const config = await GuildConfigCache.fetchConfig(guildId, refresh);
+                expect(config.enableVerification).toBe(true);
+                expect(config.verificationRules?.rules[0].roles[0].id).toBe('current');
+                expect(config.previousVerificationRules).toBeUndefined();
+            }
+            expect(add).toHaveBeenCalledTimes(action === 'sync' ? 1 : 0);
+            expect(remove).not.toHaveBeenCalled();
+            if (action === 'sync') expect(reports()[1].title).toBe('Sync complete');
+        }
+    );
+
+    it.each(['permissions', 'settings', 'role'])('keeps the saved rules and declines activation after a change in %s', async (change) => {
+        await GuildConfigModel.updateOne({ guildId }, { enableVerification: false });
+        const { interaction, save, add, remove, prompt } = request('sync');
+        const enable = { ...save, customId: 'enableVerification', update: jest.fn(), editReply: jest.fn() };
+        save.editReply.mockResolvedValueOnce({
+            awaitMessageComponent: async () => {
+                if (change === 'permissions') enable.member.permissions.has.mockReturnValue(false);
+                if (change === 'settings')
+                    await GuildConfigModel.updateOne({ guildId }, { $set: { prefix: '!', updatedAt: new Date(0) } }, { timestamps: false });
+                if (change === 'role') interaction.guild.roles.cache.delete('current');
+                return enable;
+            },
+        });
+        await new VerifyRulesModalSubmitInteractionHandler({} as Client).execute(interaction as unknown as ModalSubmitInteraction);
+        const reply = (change === 'permissions' ? enable.update : enable.editReply).mock.calls[0][0];
+        expect(reply.components).toEqual([]);
+        const description = reply.embeds[0].toJSON().description;
+        expect(description).toMatch(change === 'permissions' ? /Manage Roles/ : change === 'settings' ? /settings changed/ : /Current/);
+        const stored = await GuildConfigCache.fetchConfig(guildId, true);
+        expect(stored.enableVerification).toBe(false);
+        expect(stored.verificationRules?.rules[0].roles[0].id).toBe('current');
+        expect(stored.previousVerificationRules?.rules[0].roles[0].id).toBe('old');
+        expect(prompt.awaitMessageComponent).not.toHaveBeenCalled();
+        expect(add).not.toHaveBeenCalled();
+        expect(remove).not.toHaveBeenCalled();
+    });
+
+    it('reports that verification is on if the follow-up sync prompt fails', async () => {
+        await GuildConfigModel.updateOne({ guildId }, { enableVerification: false });
+        const { interaction, save, add, remove } = request('sync');
+        const enable = { ...save, customId: 'enableVerification', editReply: jest.fn().mockRejectedValueOnce(new Error('Unavailable')) };
+        save.editReply.mockResolvedValueOnce({ awaitMessageComponent: jest.fn().mockResolvedValue(enable) });
+        await new VerifyRulesModalSubmitInteractionHandler({} as Client).execute(interaction as unknown as ModalSubmitInteraction);
+
+        expect((await GuildConfigCache.fetchConfig(guildId, true)).enableVerification).toBe(true);
+        const failure = enable.editReply.mock.calls[1][0];
+        expect(failure.embeds[0].toJSON().description).toContain('Verification is on');
+        expect(failure.components).toEqual([]);
+        expect(add).not.toHaveBeenCalled();
+        expect(remove).not.toHaveBeenCalled();
+    });
+
+    it('preserves the released role notice when the enable shortcut expires', async () => {
         const { interaction, save, prompt } = request('sync');
+        prompt.awaitMessageComponent.mockRejectedValueOnce({ code: DiscordjsErrorCodes.InteractionCollectorError });
         await GuildConfigModel.updateOne({ guildId }, { enableVerification: false });
         await new VerifyRulesModalSubmitInteractionHandler({} as Client).execute(interaction as unknown as ModalSubmitInteraction);
         const { description, footer } = save.editReply.mock.calls[0][0].embeds[0].toJSON();
-        expect(description).toContain('`/config`');
+        expect(description).toContain('Verification is off');
         expect(description).toContain('no longer add or remove <@&old>');
         expect(description).toContain('Members who have it keep it.');
         expect(footer).toBeUndefined();
-        expect(prompt.awaitMessageComponent).not.toHaveBeenCalled();
+        const expired = save.editReply.mock.calls[1][0];
+        expect(expired.components).toEqual([]);
+        expect(expired.embeds[0].toJSON().description).toMatch(/\/config[\s\S]*<@&old>/);
+        expect((await GuildConfigCache.fetchConfig(guildId, true)).enableVerification).toBe(false);
     });
 
     it('omits deleted roles from a disabled import confirmation', async () => {
-        const { interaction, save } = request('sync');
+        const { interaction, save, prompt } = request('sync');
+        prompt.awaitMessageComponent.mockRejectedValueOnce({ code: DiscordjsErrorCodes.InteractionCollectorError });
         await GuildConfigModel.updateOne({ guildId }, { enableVerification: false });
         interaction.guild.roles.cache.delete('old');
         await new VerifyRulesModalSubmitInteractionHandler({} as Client).execute(interaction as unknown as ModalSubmitInteraction);
         const description = save.editReply.mock.calls[0][0].embeds[0].toJSON().description;
-        expect(description).toContain('/config');
+        expect(description).toContain('Verification is off');
         expect(description).not.toContain('<@&old>');
     });
 
     it('only lists roles that verification really releases when a legacy server imports while disabled', async () => {
-        const { interaction, save } = request('sync');
+        const { interaction, save, prompt } = request('sync');
+        prompt.awaitMessageComponent.mockRejectedValueOnce({ code: DiscordjsErrorCodes.InteractionCollectorError });
         const legacy = { id: '865768247366385664', name: 'Unverified' };
         interaction.guild.id = '767143197813112833';
         interaction.guild.roles.cache.set(legacy.id, { ...legacy, editable: true });
@@ -588,7 +671,7 @@ describe('verification configuration and bulk confirmations', () => {
 
     it('does not claim to keep a legacy role still removed by the active sync policy', async () => {
         const { command: interaction, prompt } = request('skip');
-        await offerBulkSync(interaction as unknown as ChatInputCommandInteraction, [oldRole]);
+        await offerBulkSync(interaction as unknown as ChatInputCommandInteraction, { title: 'Rules saved', released: [oldRole] });
         const { embeds, components } = interaction.editReply.mock.calls[0][0];
         expect(embeds[0].data.description).not.toContain('Members keep');
         expect(components[0].components.map((button: { data: { custom_id: string } }) => button.data.custom_id)).toEqual(['sync', 'skip']);

@@ -70,7 +70,7 @@ export function rulePreview(draft: RuleDraft) {
     const title = restoring ? 'Review previous rules' : 'Review rule changes';
     const footer = current.enableVerification
         ? 'Roles change on the next sync, which can remove manually assigned roles.'
-        : 'Verification is off. Enable it in /config when you’re ready.';
+        : 'Verification is off. You can enable it after saving.';
 
     const picker = new UserSelectMenuBuilder().setCustomId('ruleExample').setPlaceholder('Test with another member');
     const actions = new ActionRowBuilder<ButtonBuilder>().addComponents(

@@ -48,16 +48,18 @@ export class VerifyAll extends ChatCommand {
     }
 }
 
-export async function offerBulkSync(interaction: ChatInputCommandInteraction | ButtonInteraction, released?: readonly RoleData[]) {
+type SyncReceipt = { title: 'Rules saved' | 'Verification enabled'; released?: readonly RoleData[] };
+
+export async function offerBulkSync(interaction: ChatInputCommandInteraction | ButtonInteraction, receipt?: SyncReceipt) {
     const { guild } = interaction;
     if (!guild) return;
     // A full fetch can leave deleted IDs in discord.js's cache. Only the returned
     // collection represents the roles Discord actually reported.
     const [config, available] = await Promise.all([GuildConfigCache.fetchConfig(guild.id), guild.roles.fetch()]);
     const checked = guildRoleRules(config, available);
-    const title = released ? 'Rules saved' : 'Sync verification roles?';
+    const title = receipt?.title ?? 'Sync verification roles?';
     const managed = checked.success ? checked.value.managed : new Set(configuredRoles(config.verificationRules).map((role) => role.id));
-    const retired = released?.filter(({ id }) => available.has(id) && !managed.has(id)) ?? [];
+    const retired = receipt?.released?.filter(({ id }) => available.has(id) && !managed.has(id)) ?? [];
     // A destructive choice must show the complete list and be possible to carry out.
     const canCleanUp =
         checked.success &&
@@ -66,7 +68,7 @@ export async function offerBulkSync(interaction: ChatInputCommandInteraction | B
         retired.every(({ id }) => id !== guild.id && available.get(id)?.editable);
     const lines: string[] = [];
     if (checked.success) {
-        if (released) lines.push('Choose **Sync now** to update existing members or **Done** to leave their roles as they are.');
+        if (receipt) lines.push('Choose **Sync now** to update existing members or **Done** to leave their roles as they are.');
         const { unverifiedRoleIds } = checked.value;
         const otherRoles = [...managed.keys()].filter((id) => !unverifiedRoleIds.includes(id));
         lines.push('Syncing can remove manually assigned roles from verified members.');
@@ -91,7 +93,7 @@ export async function offerBulkSync(interaction: ChatInputCommandInteraction | B
         lines.push(`**Removed from the rules**  ${names}\n${keep}`);
     }
     const embed = new EmbedBuilder().setTitle(title).setDescription(lines.join('\n\n'));
-    if (released && config.previousVerificationRules) {
+    if (receipt?.released && config.previousVerificationRules) {
         embed.setFooter({ text: 'To go back, choose Restore previous in /verifyrules.' });
     }
     if (!checked.success) {
@@ -109,7 +111,7 @@ export async function offerBulkSync(interaction: ChatInputCommandInteraction | B
     row.addComponents(
         new ButtonBuilder()
             .setCustomId('skip')
-            .setLabel(released ? 'Done' : 'Skip')
+            .setLabel(receipt ? 'Done' : 'Skip')
             .setStyle(ButtonStyle.Secondary)
     );
     const prompt = await interaction.editReply({ embeds: [embed.setColor('Blue')], components: [row], attachments: [] });
@@ -150,7 +152,7 @@ export async function offerBulkSync(interaction: ChatInputCommandInteraction | B
         guild,
         (embed) => {
             const update = { content: null, embeds: [embed] };
-            return released ? choice.editReply(update) : message.edit(update);
+            return receipt ? choice.editReply(update) : message.edit(update);
         },
         revision,
         cleanup

@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { Collection, Guild, Role } from 'discord.js';
-import { Error as MongoError } from 'mongoose';
+import { Error as MongoError, type HydratedDocument } from 'mongoose';
 import GuildConfigModel, { GuildConfig } from '#models/guildConfig.model';
 import type { Result } from '#types/index';
 import type { RoleData, VerificationRules } from '#types/Verification';
@@ -75,7 +75,25 @@ export async function saveRules(guild: Guild, draft: RuleDraft): Promise<GuildCo
         document.previousVerificationRules = current.verificationRules;
     }
     document.verificationRules = parsed.value.rules;
-    if (current.updatedAt) document.$where = { updatedAt: current.updatedAt };
+    return saveIfCurrent(document);
+}
+
+export async function enableSavedRules(guild: Guild, revision: Date | undefined): Promise<Result<GuildConfig, string>> {
+    const { document, current, available } = await fetchRuleSettings(guild);
+    const stale = 'Verification settings changed. Check `/verifyrules` before enabling verification.';
+    if (document.isNew || current.enableVerification || current.updatedAt?.getTime() !== revision?.getTime()) {
+        return { success: false, error: stale };
+    }
+    const checked = guildRoleRules({ ...current, enableVerification: true }, available);
+    if (!checked.success) return { success: false, error: describeProblem(checked) };
+
+    document.enableVerification = true;
+    const saved = await saveIfCurrent(document);
+    return saved ? { success: true, value: saved } : { success: false, error: stale };
+}
+
+async function saveIfCurrent(document: HydratedDocument<GuildConfig>): Promise<GuildConfig | null> {
+    if (document.updatedAt) document.$where = { updatedAt: document.updatedAt };
     try {
         return await document.save();
     } catch (error) {

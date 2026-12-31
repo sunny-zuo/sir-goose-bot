@@ -35,15 +35,17 @@ export function rulePages({ changes, unverified }: ReturnType<typeof ruleChanges
 export function pageButtons(page: number, count: number) {
     if (count < 2) return [];
     const row = new ActionRowBuilder<ButtonBuilder>();
-    function button(label: string, disabled: boolean) {
+    function button(label: string, disabled: boolean, id = label) {
         row.addComponents(
-            new ButtonBuilder().setCustomId(`rulePage${label}`).setLabel(label).setStyle(ButtonStyle.Secondary).setDisabled(disabled)
+            new ButtonBuilder().setCustomId(`rulePage${id}`).setLabel(label).setStyle(ButtonStyle.Secondary).setDisabled(disabled)
         );
     }
-    if (count > 3) button('First', page === 0);
-    button('Previous', page === 0);
     button('Next', page === count - 1);
-    if (count > 3) button('Last', page === count - 1);
+    button('Prev', page === 0, 'Previous');
+    if (count > 3) {
+        button('First', page === 0);
+        button('Last', page === count - 1);
+    }
     return [row];
 }
 

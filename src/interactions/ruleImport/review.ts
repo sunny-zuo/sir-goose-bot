@@ -11,8 +11,8 @@ import { offerBulkSync } from '#commands/chat/verification/verifyall';
 import { reviewRules, RuleDraft, saveRules } from '#services/ruleImport';
 import { logger } from '#util/logger';
 import { catchUnknownMessage } from '#util/message';
-import { roleMentions } from '#util/roleMessages';
 import { canManageVerification } from '#util/verificationAccess';
+import { offerEnable } from './enable';
 import { readRuleInput } from './input';
 import { targetPage, waitForRuleAction } from './pages';
 import { rulePreview } from './preview';
@@ -64,8 +64,8 @@ export async function reviewRuleImport(interaction: ModalSubmitInteraction | But
             return;
         }
         saved = true;
-        if (config.enableVerification) await offerBulkSync(choice, draft.released);
-        else await choice.editReply(disabledReceipt(draft));
+        if (config.enableVerification) await offerBulkSync(choice, { title: 'Rules saved', released: draft.released });
+        else await offerEnable(choice, config.updatedAt, draft.released);
     } catch (error) {
         logger.error({ guildId: guild.id, error: error?.name }, 'Could not finish rule import');
         const content = saved
@@ -79,8 +79,9 @@ async function confirmDraft(interaction: ModalSubmitInteraction<'cached'> | Butt
     const { guild, user } = interaction;
     const preview = rulePreview(draft);
     if (!preview) {
-        const next = draft.current.enableVerification ? 'Use `/verifyall` to sync existing members.' : 'Enable verification in `/config`.';
-        await interaction.editReply(`These rules are already saved. ${next}`);
+        if (draft.current.enableVerification)
+            await interaction.editReply('These rules are already saved. Use `/verifyall` to sync existing members.');
+        else await offerEnable(interaction, draft.current.updatedAt);
         return;
     }
     let page = 0;
@@ -116,14 +117,4 @@ async function confirmDraft(interaction: ModalSubmitInteraction<'cached'> | Butt
         await choice.editReply(render());
     }
     await interaction.editReply({ ...clear, content: 'This preview expired. No rules changed. Open `/verifyrules` to try again.' });
-}
-
-function disabledReceipt({ released }: RuleDraft) {
-    let description = 'Rules saved. To turn on verification, open `/config` → **Verification** → **Enable**.';
-    if (released.length) {
-        const names = roleMentions(released.map((role) => role.id));
-        const pronoun = released.length === 1 ? 'it' : 'them';
-        description += `\n\nSir Goose will no longer add or remove ${names} during verification. Members who have ${pronoun} keep ${pronoun}.`;
-    }
-    return { ...clear, embeds: [new EmbedBuilder().setColor('Blue').setDescription(description)] };
 }
