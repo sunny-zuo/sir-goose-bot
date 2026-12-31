@@ -9,9 +9,16 @@ import {
 } from 'discord.js';
 import Client from '#src/Client';
 import { ChatCommand } from '../ChatCommand';
-import { VERIFICATION_APP_KEY, verificationModeStatus } from '#services/verificationSettings';
+import type { AdminConfigEntry } from '#models/adminConfig.model';
+import { DEFAULT_VERIFICATION_MODE, VERIFICATION_APP_KEY, verificationModeStatus } from '#services/verificationSettings';
 import { AdminConfigCache } from '#util/adminConfigCache';
 import { logger } from '#util/logger';
+
+function configDetails(config?: AdminConfigEntry) {
+    if (!config) return [];
+    const updated = `Updated: <t:${Math.floor(config.updatedAt.getTime() / 1000)}:R>`;
+    return config.comment ? [`Comment: *${config.comment}*`, updated] : [updated];
+}
 
 export class AdminConfig extends ChatCommand {
     private static options: ApplicationCommandOption[] = [
@@ -84,7 +91,7 @@ export class AdminConfig extends ChatCommand {
             // Deleting the setting restores the Waterloo app for everyone.
             const signIn =
                 args.getString('key') === VERIFICATION_APP_KEY
-                    ? verificationModeStatus(subcommand === 'delete' ? 'primary' : args.getString('value', true))
+                    ? verificationModeStatus(subcommand === 'delete' ? DEFAULT_VERIFICATION_MODE : args.getString('value', true))
                     : null;
             if (signIn?.error) {
                 await interaction.editReply(`Sign-in hasn’t changed. ${signIn.error}`);
@@ -117,37 +124,26 @@ export class AdminConfig extends ChatCommand {
     }
 
     private async handleView(interaction: ChatInputCommandInteraction): Promise<void> {
-        const configs = await AdminConfigCache.getAllConfigs();
-        const configKeys = Object.keys(configs);
-
-        if (configKeys.length === 0) {
-            const embed = new EmbedBuilder().setDescription('No admin config flags are currently set.').setColor('Yellow').setTimestamp();
-
-            await interaction.editReply({ embeds: [embed] });
-            return;
-        }
-
+        const { [VERIFICATION_APP_KEY]: signIn, ...configs } = await AdminConfigCache.getAllConfigs();
+        const mode = signIn?.value ?? DEFAULT_VERIFICATION_MODE;
+        const { description, error } = verificationModeStatus(mode);
         const embed = new EmbedBuilder()
-            .setTitle('Admin Configuration Flags')
-            .setColor('Blue')
-            .setTimestamp()
-            .setFooter({ text: `${configKeys.length} config flag${configKeys.length === 1 ? '' : 's'} found` });
+            .setTitle('Admin configuration')
+            .setColor(error ? 'Yellow' : 'Blue')
+            .setDescription(
+                [
+                    `**${VERIFICATION_APP_KEY}**  ${inlineCode(mode)}${signIn ? '' : ' (default)'}`,
+                    error ?? description,
+                    ...configDetails(signIn),
+                ].join('\n')
+            )
+            .setTimestamp();
 
-        configKeys.sort(); // sort keys alphabetically for consistent display
-
-        for (const key of configKeys) {
+        for (const key of Object.keys(configs).sort()) {
             const config = configs[key];
-            const fieldValue = [
-                `Value: \`${config.value}\``,
-                config.comment ? `Comment: *${config.comment}*` : null,
-                `Updated: <t:${Math.floor(config.updatedAt.getTime() / 1000)}:R>`,
-            ]
-                .filter(Boolean)
-                .join('\n');
-
-            embed.addFields({ name: key, value: fieldValue, inline: false });
+            const value = [`Value: ${inlineCode(config.value)}`, ...configDetails(config)].join('\n');
+            embed.addFields({ name: key, value });
         }
-
         await interaction.editReply({ embeds: [embed] });
     }
 

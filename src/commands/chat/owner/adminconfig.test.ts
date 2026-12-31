@@ -1,4 +1,4 @@
-import { ChatInputCommandInteraction, MessageFlags } from 'discord.js';
+import { type APIEmbed, ChatInputCommandInteraction, MessageFlags } from 'discord.js';
 import type Client from '#src/Client';
 import { AdminConfigCache } from '#util/adminConfigCache';
 import { verificationMode, VERIFICATION_APP_KEY } from '#services/verificationSettings';
@@ -28,18 +28,26 @@ afterEach(() => {
     process.env = originalEnv;
 });
 
-async function changeMode(value: string | null) {
+async function adminConfig(subcommand: 'view' | 'set' | 'delete', options: Record<string, string> = {}): Promise<APIEmbed> {
     const editReply = jest.fn();
     const deferReply = jest.fn();
     const interaction = { user: { id: 'owner' }, editReply, deferReply } as unknown as ChatInputCommandInteraction;
     const args = {
-        getSubcommand: () => (value === null ? 'delete' : 'set'),
-        getString: (option: string) => ({ key: VERIFICATION_APP_KEY, value })[option] ?? null,
+        getSubcommand: () => subcommand,
+        getString: (option: string) => options[option] ?? null,
     } as unknown as Parameters<AdminConfig['execute']>[1];
     await command.execute(interaction, args);
     expect(deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
     const message = editReply.mock.calls[0][0];
-    return typeof message === 'string' ? message : message.embeds[0].toJSON().description;
+    const embed = typeof message === 'string' ? { description: message } : message.embeds[0].toJSON();
+    expect(JSON.stringify(embed)).not.toMatch(/waterloo-secret|backup-secret/);
+    return embed;
+}
+
+async function changeMode(value: string | null) {
+    const key = VERIFICATION_APP_KEY;
+    const reply = value === null ? await adminConfig('delete', { key }) : await adminConfig('set', { key, value });
+    return reply.description;
 }
 
 it('denies the switch to anyone other than the bot owner', async () => {
@@ -47,6 +55,39 @@ it('denies the switch to anyone other than the bot owner', async () => {
     const other = { user: { id: 'student' }, guild: {}, member: {}, channel: {}, reply } as unknown as ChatInputCommandInteraction;
     expect(await command.checkCommandPermissions(other)).toBe(false);
     expect(reply).toHaveBeenCalledWith(expect.objectContaining({ flags: MessageFlags.Ephemeral }));
+});
+
+it('shows the default without requiring backup credentials or creating a flag', async () => {
+    delete process.env.FALLBACK_CLIENT_ID;
+    delete process.env.FALLBACK_CLIENT_SECRET;
+    const { description } = await adminConfig('view');
+    expect(description).toContain('`primary` (default)');
+    expect(description).toContain('Waterloo');
+    expect(description).not.toContain('FALLBACK_CLIENT');
+    expect(await AdminConfigCache.getConfig(VERIFICATION_APP_KEY)).toBeNull();
+});
+
+it('shows the saved mode once, with its comment and other saved flags', async () => {
+    await AdminConfigCache.setConfig('other', 'on', 'Keep this');
+    await AdminConfigCache.setConfig(VERIFICATION_APP_KEY, 'owner', 'Trial');
+    const { description, fields } = await adminConfig('view');
+    expect(description).toContain('`owner`');
+    expect(description).toContain('/reverify');
+    expect(description).toContain('Trial');
+    expect(description).not.toContain('(default)');
+    expect(fields).toEqual([expect.objectContaining({ name: 'other', value: expect.stringContaining('Keep this') })]);
+});
+
+it('shows the selected mode and the missing setting if a secret disappears after a switch', async () => {
+    await changeMode('fallback');
+    delete process.env.FALLBACK_CLIENT_SECRET;
+    const { description } = await adminConfig('view');
+    expect(description).toContain('`fallback`');
+    expect(description).toContain('FALLBACK_CLIENT_SECRET');
+    expect(description).not.toMatch(/FALLBACK_CLIENT_ID|TENANT_ID|SERVER_URI/);
+    expect(await verificationMode()).toBe('fallback');
+    await changeMode(null);
+    expect((await adminConfig('view')).description).toContain('`primary` (default)');
 });
 
 it('supports a personal trial, global switch and rollback through the existing owner command', async () => {
@@ -63,14 +104,19 @@ it('supports a personal trial, global switch and rollback through the existing o
 });
 
 it.each([
-    ['false', {}],
-    ['owner', { OWNER_ID: '' }],
-    ['fallback', { FALLBACK_CLIENT_ID: 'WATERLOO' }],
-    ['fallback', { FALLBACK_CLIENT_SECRET: ' ' }],
-    ['fallback', { TENANT_ID: 'common' }],
-] as const)('rejects %s with %j without changing sign-in', async (mode, environment) => {
+    ['false', {}, /primary.*owner.*fallback/],
+    ['owner', { OWNER_ID: '' }, /OWNER_ID/],
+    ['fallback', { FALLBACK_CLIENT_ID: 'WATERLOO' }, /FALLBACK_CLIENT_ID.*differ.*CLIENT_ID/],
+    ['fallback', { FALLBACK_CLIENT_SECRET: ' ' }, /FALLBACK_CLIENT_SECRET/],
+    ['owner', { FALLBACK_CLIENT_ID: '', FALLBACK_CLIENT_SECRET: '' }, /FALLBACK_CLIENT_ID and FALLBACK_CLIENT_SECRET/],
+    ['fallback', { TENANT_ID: 'common' }, /TENANT_ID.*Waterloo/],
+    ['primary', { SERVER_URI: 'https://example.com/path' }, /SERVER_URI.*base URL/],
+    ['primary', { SERVER_URI: 'http://example.com' }, /HTTPS.*SERVER_URI/],
+] as const)('explains why %s with %j is invalid without changing sign-in', async (mode, environment, reason) => {
     Object.assign(process.env, environment);
-    expect(await changeMode(mode)).toContain('hasn’t changed');
+    const message = await changeMode(mode);
+    expect(message).toContain('hasn’t changed');
+    expect(message).toMatch(reason);
     expect(await AdminConfigCache.getConfig(VERIFICATION_APP_KEY)).toBeNull();
 });
 
