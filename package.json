@@ -8,6 +8,8 @@
         "npm": ">=11.21.3"
     },
     "scripts": {
+        "check": "npm run typecheck && npm run lint && npm test -- --runInBand && npm run check:client",
+        "check:client": "npm run build && node scripts/check-client.cjs",
         "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
         "typecheck": "tsc --noEmit",
         "build": "rimraf dist && tsc -p tsconfig.build.json",
