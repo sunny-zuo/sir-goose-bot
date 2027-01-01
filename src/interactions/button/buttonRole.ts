@@ -56,7 +56,7 @@ export class ButtonRole implements ButtonInteractionHandler {
         if (!interaction.inCachedGuild()) return;
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         const embed = await toggle(interaction, args).catch((error) => {
-            logger.warn({ messageId: interaction.message.id, code: error.code, error: error.name }, 'Could not toggle role');
+            logger.warn({ err: error, server: interaction.guild?.name }, 'Could not toggle role');
             if (error.code === RESTJSONErrorCodes.UnknownRole) return problem(unavailable);
             if (error.code === RESTJSONErrorCodes.MissingPermissions || error.code === RESTJSONErrorCodes.MissingAccess)
                 return problem(denied);

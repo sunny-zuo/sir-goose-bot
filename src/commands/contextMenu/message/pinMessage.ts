@@ -41,12 +41,6 @@ export class PinMessage extends MessageContextMenuCommand {
 
         const pinResult = await attemptPin(message, `Pinned by ${interaction.user.tag} (${interaction.user.id})`);
 
-        logger.info({
-            pin: { messageId: message.id, source: 'contextMenu' },
-            guild: { id: interaction.guild?.id ?? 'none' },
-            user: { id: interaction.user.id },
-        });
-
         if (pinResult.success) {
             await Modlog.logUserAction(
                 interaction.guild,
@@ -75,7 +69,7 @@ export class PinMessage extends MessageContextMenuCommand {
                     errorDescription = 'System messages (messages sent by Discord) cannot be pinned.';
                     break;
                 default:
-                    logger.error(pinResult.error);
+                    logger.error({ err: pinResult.error }, 'Could not pin message');
                     errorDescription = 'We ran into an unknown error trying to pin this message.';
             }
 

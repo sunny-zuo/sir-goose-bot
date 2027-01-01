@@ -28,7 +28,7 @@ export class Honk extends ChatCommand {
                     .setImage(gooseImage.urls.small)
                     .setFooter({ text: `Photo by ${gooseImage.user.name} on Unsplash` });
             } catch (e) {
-                logger.error(e, e.message);
+                logger.error({ err: e }, 'Honk command failed');
             }
         }
 

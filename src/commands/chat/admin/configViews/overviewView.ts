@@ -70,7 +70,7 @@ export class OverviewView {
                 i.reply({
                     embeds: [new EmbedBuilder().setDescription("This dropdown isn't for you!").setColor('Red')],
                     flags: MessageFlags.Ephemeral,
-                }).catch((e) => logger.error(e, e.message));
+                }).catch((e) => logger.error({ err: e }, 'Could not refresh the settings overview'));
                 return false;
             }
         };

@@ -9,6 +9,7 @@ import { calculateRolePlan, RolePlan } from '#src/verification/roles';
 import { ResultError, ResultSuccess } from '#types/index';
 import { RoleData, VerificationRules } from '#types/Verification';
 import { GuildConfigCache } from '#util/guildConfigCache';
+import { recordAssignment, recordRoleChange } from '#src/observability/metrics';
 import { logger } from '#util/logger';
 import { Modlog } from '#util/modlog';
 import { guildRoleRules, GuildRuleProblem } from './guildRoleRules';
@@ -84,12 +85,11 @@ async function loadRoleMember(
     return { success: true, value: { member, user, identity, overrideCreator: guildOverride?.createdBy } };
 }
 
-function memberError(error: unknown, guildId: string, userId: string): SyncProblem {
+function memberError(error: unknown): SyncProblem {
     const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
     if (code === RESTJSONErrorCodes.UnknownMember || code === RESTJSONErrorCodes.UnknownUser) {
         return { success: false, error: 'not-a-member' };
     }
-    logger.error({ err: error, guildId, userId }, 'Could not prepare verification roles');
     return { success: false, error: 'lookup-failed' };
 }
 
@@ -149,7 +149,7 @@ async function prepareMember(
             value: { member, plan: plan.value, config: config.verificationRules, user, overrideCreator },
         };
     } catch (error) {
-        return memberError(error, guild.id, userId);
+        return memberError(error);
     }
 }
 
@@ -189,7 +189,7 @@ export async function previewRuleChange(
         if (!after.success) return after;
         return { success: true, value: { before: before.success ? before.value : undefined, after: after.value } };
     } catch (error) {
-        return memberError(error, guild.id, userId);
+        return memberError(error);
     }
 }
 
@@ -211,7 +211,16 @@ export async function assignGuildRoles(guild: Guild, userId: string, request: Sy
     const current = previous ? previous.then(run, run) : run();
     activeSyncs.set(key, current);
     try {
-        return await current;
+        const result = await current;
+        // A first /verify requests a sign-in link before any roles can be checked.
+        if (!result.success && request.kind === 'verify' && result.error === 'incomplete-profile') return result;
+        const source = request.kind === 'bulk' ? 'bulk' : 'other';
+        const status = !result.success && result.error === 'partial-update' ? 'partial' : assignmentStatus(result);
+        recordAssignment(source, status, result.success && result.value.selection.kind === 'no-match');
+        if (source !== 'bulk' && status === 'failed' && !result.success && result.error !== 'update-failed') {
+            logger.warn({ server: guild.name, reason: result.error }, 'Could not plan verification roles');
+        }
+        return result;
     } finally {
         if (activeSyncs.get(key) === current) activeSyncs.delete(key);
     }
@@ -238,7 +247,10 @@ async function syncMember(guild: Guild, userId: string, request: SyncRequest, qu
     // Overrides have their own audit entry and bulk runs report one summary.
     const log = request.kind === 'verify' || request.kind === 'sync';
     if (!prepared.success) {
-        if (log) await logBlocked(guild, userId, prepared).catch((error) => logger.warn(error, 'Failed to log blocked verification'));
+        if (log)
+            await logBlocked(guild, userId, prepared).catch((error) =>
+                logger.warn({ err: error, server: guild.name }, 'Failed to log blocked verification')
+            );
         return prepared;
     }
 
@@ -253,11 +265,13 @@ async function syncMember(guild: Guild, userId: string, request: SyncRequest, qu
         return { success: false, error: 'plan-changed' };
     }
     const reason = request.kind === 'admin-sync' ? `Sync verification roles requested by ${request.requestedBy}` : undefined;
-    const failure = await applyRoleChanges(member, plan, reason);
+    const failure = await applyRoleChanges(member, plan, reason, request.kind === 'bulk');
     if (failure) {
         if (log) {
             const reason = `Could not sync ${member}. ${describeProblem(failure)}`;
-            await Modlog.logUserAction(guild, member.user, reason, 'Red').catch((error) => logger.warn(error, 'Failed to log role error'));
+            await Modlog.logUserAction(guild, member.user, reason, 'Red').catch((error) =>
+                logger.warn({ err: error, server: guild.name }, 'Failed to log role error')
+            );
         }
         return failure;
     }
@@ -265,10 +279,13 @@ async function syncMember(guild: Guild, userId: string, request: SyncRequest, qu
     // The admin approved role changes only. Do not apply profile names.
     if (request.kind === 'admin-sync') return { success: true, value: { ...plan, nicknameChanged: false } };
     const nicknameChanged = await updateNickname(prepared.value).catch((error) => {
-        logger.warn(error, 'Roles synced but nickname update failed');
+        if (request.kind !== 'bulk') logger.warn({ server: guild.name, err: error }, 'Roles synced but nickname update failed');
         return false;
     });
-    if (log) await logAssignment(prepared.value).catch((error) => logger.warn(error, 'Failed to log role assignment'));
+    if (log)
+        await logAssignment(prepared.value).catch((error) =>
+            logger.warn({ err: error, server: guild.name }, 'Failed to log role assignment')
+        );
     return { success: true, value: { ...plan, nicknameChanged } };
 }
 
@@ -277,22 +294,21 @@ async function syncMember(guild: Guild, userId: string, request: SyncRequest, qu
 async function applyRoleChanges(
     member: GuildMember,
     plan: Pick<RolePlan, 'add' | 'remove'>,
-    reason = 'Sync verification roles'
+    reason = 'Sync verification roles',
+    bulk = false
 ): Promise<WriteFailure | undefined> {
     let applied = 0;
     for (const action of ['remove', 'add'] as const) {
         for (const roleId of plan[action]) {
             try {
                 await member.roles[action](roleId, reason);
-                applied++;
             } catch (error) {
                 const failure: WriteFailure = { success: false, error: applied ? 'partial-update' : 'update-failed', action, roleId };
-                logger.error(
-                    { err: error, guildId: member.guild.id, userId: member.id, applied, action, roleId },
-                    'Verification role update failed'
-                );
+                if (!bulk) logger.error({ err: error, server: member.guild.name, applied, action }, 'Verification role update failed');
                 return failure;
             }
+            applied++;
+            recordRoleChange(action);
         }
     }
 }

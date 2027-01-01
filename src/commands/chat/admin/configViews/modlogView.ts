@@ -125,14 +125,12 @@ export class ModlogView {
                         break;
                     case 'configModlogChannelChangeChannelSelect': {
                         if (!i.isChannelSelectMenu()) {
-                            return logger.error(
-                                `Expected channel select menu in modlogView.renderChannelChange, but got ${i.componentType}`
-                            );
+                            return logger.error('Expected a channel select menu when changing the moderation log');
                         }
 
                         const channel = i.channels.first();
                         if (!channel || !channel.isTextBased() || channel.isDMBased()) {
-                            return logger.error(`Expected guild text channel in modlogView.renderChannelChange, but got ${channel?.type}`);
+                            return logger.error('Expected a server text channel when changing the moderation log');
                         }
 
                         if (

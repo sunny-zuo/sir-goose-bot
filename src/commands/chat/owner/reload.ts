@@ -24,7 +24,7 @@ export class Reload extends ChatCommand {
         try {
             await Promise.all([GuildConfigCache.reloadCache(), AdminConfigCache.reloadCache()]);
         } catch (error) {
-            logger.error(error, 'Could not reload all settings');
+            logger.error({ err: error }, 'Could not reload all settings');
             await interaction.editReply('I couldn’t reload all settings. Check the logs and try again.');
             return;
         }

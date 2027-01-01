@@ -91,10 +91,7 @@ export class RoleCreateEventHandler {
         }
         for (const role of matches) role.id = id;
         await current.save();
-        logger.info(
-            { event: { name: eventName }, guildId: guild.id, sourceId, id, moderatorId: choice.user.id },
-            'Replaced verification role'
-        );
+        logger.info({ server: guild.name, event: eventName }, 'Replaced verification role');
         await choice.editReply(
             finish(`${choice.user} replaced ${inlineCode(name)} (${sourceId}) with <@&${id}> in the verification rules.`, 'Green')
         );

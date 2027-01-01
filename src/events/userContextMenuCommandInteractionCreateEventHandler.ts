@@ -1,6 +1,6 @@
 import { MessageFlags, EmbedBuilder, Interaction, PermissionsBitField } from 'discord.js';
 import Client from '#src/Client';
-import { logger } from '#util/logger';
+import { runCommand } from './runCommand';
 
 export class UserContextMenuCommandInteractionCreateEventHandler {
     readonly eventName = 'interactionCreate';
@@ -17,15 +17,6 @@ export class UserContextMenuCommandInteractionCreateEventHandler {
         if (!command.isUserContextMenuCommand) return;
         if (interaction.guild && interaction.guild.available === false) return;
         if (command.isRateLimited(interaction.user.id)) {
-            logger.info(
-                {
-                    ratelimit: { type: 'userContextMenu', name: command.name },
-                    guild: { id: interaction.guild?.id ?? 'none' },
-                    user: { id: interaction.user.id },
-                },
-                'User was ratelimited on a user context menu command interaction'
-            );
-
             await interaction.reply({
                 content: `Slow down! You're using commands a bit too quickly; this command can only be used ${command.cooldownMaxUses} time(s) every ${command.cooldownSeconds} seconds.`,
                 flags: MessageFlags.Ephemeral,
@@ -62,17 +53,6 @@ export class UserContextMenuCommandInteractionCreateEventHandler {
             return;
         }
 
-        logger.info(
-            {
-                command: { name: interaction.commandName },
-                guild: { id: interaction.guild?.id ?? 'none' },
-                user: { id: interaction.user.id },
-            },
-            `Executing user context menu command ${interaction.commandName}`
-        );
-
-        command.execute(interaction).catch((error) => {
-            logger.error(error, error.message);
-        });
+        await runCommand('menu', command.name, interaction.guild?.name, () => command.execute(interaction));
     }
 }

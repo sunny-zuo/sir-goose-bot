@@ -2,10 +2,17 @@ import { AdminConfigCache } from '#util/adminConfigCache';
 
 export const VERIFICATION_APP_KEY = 'verification-app';
 export const DEFAULT_VERIFICATION_MODE = 'primary';
-type VerificationApp = 'primary' | 'fallback';
+export type VerificationApp = 'primary' | 'fallback';
 
 export function verificationMode() {
     return AdminConfigCache.getConfig(VERIFICATION_APP_KEY, DEFAULT_VERIFICATION_MODE);
+}
+
+export function cachedSignInMode() {
+    const cached = AdminConfigCache.peekConfig(VERIFICATION_APP_KEY);
+    if (cached === undefined) return 'unknown';
+    const mode = cached ?? DEFAULT_VERIFICATION_MODE;
+    return verificationModeStatus(mode).error ? 'invalid' : mode;
 }
 
 export function verificationModeStatus(mode: string) {
@@ -75,6 +82,7 @@ function verificationSettings(app: VerificationApp) {
     return {
         error: null,
         settings: {
+            app,
             origin: server.origin,
             endpoint: `https://login.microsoftonline.com/${tenant}/oauth2/v2.0`,
             clientSecret,

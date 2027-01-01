@@ -59,7 +59,7 @@ export async function checkVerification(interaction: ChatInputCommandInteraction
         }
         await checkMember(interaction, target);
     } catch (error) {
-        logger.error({ guildId: interaction.guild.id, error: error?.name }, 'Could not finish verification check');
+        logger.error({ server: interaction.guild.name, err: error }, 'Could not finish verification check');
         await interaction
             .editReply({
                 content: target

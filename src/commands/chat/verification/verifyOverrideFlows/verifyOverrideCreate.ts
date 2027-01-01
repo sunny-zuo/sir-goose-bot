@@ -101,7 +101,7 @@ async function saveOverrides(interaction: ButtonInteraction<'cached'>, draft: Ov
             guild,
             interaction.user,
             `Verification override created for ${user} by ${interaction.user}.\n${details}`
-        ).catch((error) => logger.warn(error, 'Failed to log override creation'));
+        ).catch((error) => logger.warn({ err: error }, 'Failed to log override creation'));
     }
     const status = [];
     if (issues.length) status.push(`I couldn’t sync all roles. Check the affected members in Discord.\n${issues.join('\n')}`);

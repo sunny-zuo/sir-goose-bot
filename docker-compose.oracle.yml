@@ -4,5 +4,10 @@ services:
         container_name: cloudflared
         hostname: cloudflared
         restart: unless-stopped
+        logging:
+            driver: local
+            options:
+                max-size: '10m'
+                max-file: '3'
         env_file: ./docker/cloudflared/.env
         command: tunnel --no-autoupdate run

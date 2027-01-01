@@ -327,14 +327,7 @@ export abstract class Command {
             // this code would be ran if a bot user is not in the guild, and we would have an APIInteractionGuildMember
             // https://discord.com/developers/docs/resources/guild#guild-member-object
             // for now, we consider this behavior unsupported and return false
-            logger.warn(
-                {
-                    command: { name: this.name, type: isMessage(interaction) ? 'MESSAGE' : interaction.type },
-                    guild: { name: interaction.guild?.name, id: interaction.guild?.id },
-                    userId: getUser(interaction).id,
-                },
-                "Command was ran from a guild where the bot user isn't present"
-            );
+            logger.warn({ command: this.name, server: interaction.guild?.name }, 'Bot member missing in server');
             return false;
         }
     }

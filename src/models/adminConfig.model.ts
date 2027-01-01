@@ -1,3 +1,4 @@
+import { logger } from '#util/logger';
 import { Schema, model } from 'mongoose';
 
 export interface AdminConfigEntry {
@@ -41,7 +42,7 @@ adminConfigSchema.post('save', async function () {
         const { AdminConfigCache } = await import('#util/adminConfigCache');
         AdminConfigCache.updateCache(this);
     } catch (error) {
-        console.error('Failed to update admin config cache:', error);
+        logger.error({ err: error }, 'Failed to update admin config cache');
     }
 });
 

@@ -18,15 +18,6 @@ export class ModalSubmitInteractionCreateEventHandler {
     async execute(interaction: Interaction): Promise<void> {
         if (!interaction.isModalSubmit()) return;
 
-        logger.info(
-            {
-                modal: { customId: interaction.customId },
-                guild: { id: interaction.guild?.id ?? 'none' },
-                user: { id: interaction.user.id },
-            },
-            `Processing modal submission ${interaction.customId}`
-        );
-
         const [interactionName] = interaction.customId.split('|');
         const handler = this.modalSubmitInteractionHandlers.get(interactionName);
 
@@ -42,14 +33,6 @@ export class ModalSubmitInteractionCreateEventHandler {
                             embeds: [new EmbedBuilder().setColor('Red').setDescription(`This modal can only be used in guilds.`)],
                             flags: MessageFlags.Ephemeral,
                         });
-                        logger.warn(
-                            {
-                                modal: { customId: interaction.customId },
-                                guild: { id: interaction.guild?.id ?? 'none' },
-                                user: { id: interaction.user.id },
-                            },
-                            `guildonly modal somehow submitted outside of a guild? or somehow memberPermissions doesn't exist`
-                        );
                         return;
                     } else {
                         await interaction.reply({
@@ -70,7 +53,7 @@ export class ModalSubmitInteractionCreateEventHandler {
 
                 await handler.execute(interaction);
             } catch (e) {
-                logger.error(e, e.message);
+                logger.error({ err: e, server: interaction.guild?.name }, 'Modal submission failed');
             }
         }
     }

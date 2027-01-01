@@ -87,7 +87,7 @@ export class Unban extends ChatCommand {
                     unbannedUserIds.push(accountId);
                     changesMade = true;
                 } catch (e) {
-                    logger.warn(e, 'Failed to unban user when ban existed.');
+                    logger.warn({ err: e, server: guild.name }, 'Failed to unban user when ban existed.');
                 }
             }
         }
@@ -111,12 +111,6 @@ export class Unban extends ChatCommand {
                 embeds: [new EmbedBuilder().setDescription(userIsVerified ? verifiedError : nonVerifiedError).setColor('Yellow')],
             });
         } else {
-            logger.info({
-                moderation: { action: 'unban', userId: userIdToUnban },
-                guild: { id: guild.id },
-                user: { id: interaction.user.id },
-            });
-
             const altsWereUnbanned = unbannedUserIds.length > 1;
             const userMessage = altsWereUnbanned
                 ? `User with id ${inlineCode(userIdToUnban)} and alt accounts with ids: ${unbannedUserIds

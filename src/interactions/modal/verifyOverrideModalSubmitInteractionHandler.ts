@@ -25,7 +25,7 @@ export class VerifyOverrideModalSubmitInteractionHandler implements ModalSubmitI
             }
             await reviewOverride(interaction, guild, draft.value);
         } catch (error) {
-            logger.error(error, 'Could not process server override');
+            logger.error({ err: error, server: interaction.guild?.name }, 'Could not process server override');
             await interaction
                 .editReply({
                     content: 'I couldn’t finish this request. Check your changes with `/verifyoverride list` before trying again.',

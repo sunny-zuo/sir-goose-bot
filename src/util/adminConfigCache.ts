@@ -6,6 +6,11 @@ export class AdminConfigCache {
     private static _cache = new Collection<string, AdminConfigEntry>();
     private static _isLoaded = false;
 
+    // Operational status must never trigger a database read.
+    static peekConfig(key: string): string | null | undefined {
+        return this._isLoaded ? (this._cache.get(key)?.value ?? null) : undefined;
+    }
+
     /**
      * Retrieves a single configuration value by key
      * @param key The configuration key to retrieve
@@ -103,7 +108,7 @@ export class AdminConfigCache {
         try {
             await AdminConfigModel.findOneAndUpdate({}, change, { upsert: true });
         } catch (error) {
-            logger.error(error, 'Failed to update admin configs in database');
+            logger.error({ err: error }, 'Failed to update admin configs in database');
             throw error;
         }
     }

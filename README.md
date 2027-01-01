@@ -80,67 +80,37 @@ Use `npm ci` for the locked dependency set. The project disables install scripts
 
 ## Production Deployment on Oracle Cloud
 
-The default Compose deployment runs only the bot and Watchtower. Caddy and the monitoring services are opt-in through profiles:
+The default Compose file starts the bot. Caddy (`--profile edge`) and automatic updates (`--profile updates`) are optional.
 
-```sh
-docker compose --profile edge --profile monitoring up -d
-```
+For an Oracle VM using Cloudflare Tunnel, create `docker/cloudflared/.env` from its example and add the tunnel token. Route the public hostname to `http://sir-goose:5000`. The VM can keep inbound ports 80 and 443 closed.
 
-For an Oracle free-tier VM using Cloudflare Tunnel, create `docker/cloudflared/.env` from its example and add the tunnel token. Then run:
-
-```sh
-docker compose -f docker-compose.yml -f docker-compose.oracle.yml up -d
-```
-
-In Cloudflare Zero Trust, route the public hostname to `http://sir-goose:5000`. The VM does not need inbound ports `80` or `443`.
-
-The container healthcheck reports whether the web app is accepting requests. The web server starts once Discord is ready. If it cannot bind `PORT` (default `5000`), the bot exits with an error so Compose can restart it. A failure to bind the optional metrics listener on port `8080` only logs an error.
-
-The production container runs as UID/GID `1000`. Before starting it on a new host, give it access to its bind mounts:
+On a new VM, prepare the bind mounts for the container user (UID and GID 1000), then start the bot and tunnel.
 
 ```sh
 mkdir -p logs src/data/verification
 sudo chown -R 1000:1000 logs src/data/verification
+chmod 700 logs
+docker compose -f docker-compose.yml -f docker-compose.oracle.yml up -d
 ```
+
+The web server starts after Discord and MongoDB connect. If it cannot bind `PORT` (default `5000`), Compose restarts the bot. Docker checks that `/` responds. An external monitor can also check `/health`, which returns `ok` only while both dependencies are ready.
 
 ### Updating
 
-Automatic updates are disabled by default. To update the bot manually:
+Automatic updates are disabled by default. Keep the same Compose files when updating the bot on Oracle Cloud.
 
 ```sh
-docker compose pull sir-goose
-docker compose up -d sir-goose
+docker compose -f docker-compose.yml -f docker-compose.oracle.yml pull sir-goose
+docker compose -f docker-compose.yml -f docker-compose.oracle.yml up -d sir-goose
 ```
 
 To re-enable automatic bot updates temporarily, start Compose with the `updates` profile.
 
-### Log retention
+### Logs and monitoring
 
-Copy the logrotate policy and Docker log limit configuration:
+Production logs stay in `./logs/app.log`. Set up [daily rotation](docs/observability.md#local-logs) on the host for about a month of history. If the file becomes unwritable, look in `docker logs sir-goose`.
 
-```sh
-sudo cp docker/logrotate.conf /etc/logrotate.d/sir-goose
-sudo systemctl restart docker
-```
-
-`docker/daemon.json` is a reference configuration for Docker's stdout log limits. If `/etc/docker/daemon.json` already exists, merge these settings into it instead of overwriting the file:
-
-```json
-{
-    "log-driver": "json-file",
-    "log-opts": {
-        "max-size": "10m",
-        "max-file": "3"
-    }
-}
-```
-
-Recreate running containers after changing Docker's logging settings, then verify the rotation policy:
-
-```sh
-docker compose up -d --force-recreate
-sudo logrotate --debug /etc/logrotate.d/sir-goose
-```
+The [operator guide](docs/observability.md) covers the optional [Grafana dashboard](docs/sir-goose-dashboard.json), health check and email alerts. Setting `METRICS_BEARER_TOKEN` enables `/metrics` on the existing HTTPS hostname and a daily linked-account count. Leave it unset to disable both.
 
 ## Contributing
 

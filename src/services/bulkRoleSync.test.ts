@@ -1,8 +1,15 @@
+import { registry } from '#src/observability/metrics';
+import { readMetric } from '#src/observability/__tests__/readMetric';
+import { logger } from '#util/logger';
 import type { Guild } from 'discord.js';
 import { runBulkSync } from './bulkRoleSync';
 import * as assignment from './roleAssignmentService';
 
 jest.mock('#util/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
+beforeEach(() => {
+    registry.resetMetrics();
+    jest.clearAllMocks();
+});
 afterEach(() => jest.restoreAllMocks());
 
 const scope = { revision: 123, cleanup: [] };
@@ -40,6 +47,8 @@ it('does not start writing if a later page fails to load', async () => {
     const result = await runBulkSync(guild, { ...scope, kind: 'sync' }, new AbortController().signal, jest.fn());
     expect(result).toMatchObject({ outcome: 'interrupted', processed: 0 });
     expect(sync).not.toHaveBeenCalled();
+    expect(await readMetric('bulk_in_progress', { action: 'sync' })).toBe(0);
+    expect(await readMetric('bulk_runs_total', { action: 'sync', result: 'interrupted' })).toBe(1);
 });
 
 it('counts members once and keeps the usual role changes separate from optional removals', async () => {
@@ -76,4 +85,39 @@ it('counts members once and keeps the usual role changes separate from optional 
             cleanupExamples: ['1', '2', '3'],
         },
     });
+});
+
+it('counts a failed sync and its retry independently, logging only grouped failures', async () => {
+    const memberId = 'private-member';
+    const list = jest.fn().mockResolvedValue(new Map([[memberId, human]]));
+    const guild = { name: 'CS Club', members: { list } } as unknown as Guild;
+    jest.spyOn(assignment, 'assignGuildRoles')
+        .mockResolvedValueOnce({ success: false, error: 'partial-update', action: 'add', roleId: 'private-role' })
+        .mockResolvedValueOnce({ success: false, error: 'not-a-member' });
+    const signal = new AbortController().signal;
+    const running: number[] = [];
+    const result = await runBulkSync(guild, { ...scope, kind: 'sync' }, signal, async () => {
+        running.push(await readMetric('bulk_in_progress', { action: 'sync' }));
+    });
+    expect(running).toEqual([1]);
+    expect(result.failedIds).toEqual([memberId]);
+    await runBulkSync(guild, { ...scope, kind: 'retry', memberIds: result.failedIds }, signal, jest.fn());
+    expect(await readMetric('bulk_in_progress', { action: 'sync' })).toBe(0);
+    expect(await readMetric('bulk_runs_total', { action: 'sync', result: 'with_failures' })).toBe(1);
+    expect(await readMetric('bulk_runs_total', { action: 'retry', result: 'complete' })).toBe(1);
+    expect(logger.info).toHaveBeenCalledTimes(4);
+    expect(logger.info).toHaveBeenCalledWith(
+        expect.objectContaining({ server: 'CS Club', failures: { 'partial-update': 1 } }),
+        'Bulk verification finished'
+    );
+    expect(JSON.stringify(jest.mocked(logger.info).mock.calls)).not.toContain('private-');
+});
+
+it('closes a cancelled preview and a sync stopped by a settings change', async () => {
+    const guild = { members: { list: jest.fn().mockResolvedValue(new Map([[next, human]])) } } as unknown as Guild;
+    await runBulkSync(guild, { ...scope, kind: 'preview' }, AbortSignal.abort(), jest.fn());
+    jest.spyOn(assignment, 'assignGuildRoles').mockResolvedValue({ success: false, error: 'settings-changed' });
+    await runBulkSync(guild, { ...scope, kind: 'sync' }, new AbortController().signal, jest.fn());
+    expect(await readMetric('bulk_runs_total', { action: 'preview', result: 'cancelled' })).toBe(1);
+    expect(await readMetric('bulk_runs_total', { action: 'sync', result: 'settings-changed' })).toBe(1);
 });

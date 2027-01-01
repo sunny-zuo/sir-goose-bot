@@ -6,6 +6,7 @@ import {
     ButtonStyle,
     PermissionsBitField,
     ApplicationCommandOptionType,
+    CommandInteractionOptionResolver,
     inlineCode,
 } from 'discord.js';
 import Client from '#src/Client';
@@ -13,7 +14,7 @@ import { InvalidCommandInteractionOption } from '../types';
 import { GuildConfigCache } from '#util/guildConfigCache';
 import { Help } from '../commands/chat/info/help';
 import { sendEphemeralReply } from '#util/message';
-import { logger } from '#util/logger';
+import { runCommand } from './runCommand';
 import { ApplicationCommandOptionTypeToString } from '#util/constants';
 
 export class MessageCreateEventHandler {
@@ -73,15 +74,6 @@ export class MessageCreateEventHandler {
         }
         if (message.guild && message.guild.available === false) return;
         if (command.isRateLimited(message.author.id)) {
-            logger.info(
-                {
-                    ratelimit: { type: 'command', name: command.name },
-                    guild: { id: message.guild?.id ?? 'none' },
-                    user: { id: message.author.id },
-                },
-                'User was ratelimited on a message command interaction'
-            );
-
             return sendEphemeralReply(
                 message,
                 {
@@ -117,6 +109,7 @@ export class MessageCreateEventHandler {
             return;
         }
 
+        let args: CommandInteractionOptionResolver | undefined;
         if (command.options.length > 0) {
             if (messageContent[0] === undefined || messageContent[0].length === 0) {
                 if (
@@ -133,65 +126,26 @@ export class MessageCreateEventHandler {
                         Type \`${prefix}help ${commandName}\` for more info.`
                     );
                     return;
-                } else {
-                    logger.info(
-                        {
-                            command: { name: command.name, source: 'message' },
-                            guild: { id: message.guild?.id ?? 'none' },
-                            user: { id: message.author.id },
-                        },
-                        `Executing command message interaction ${command.name}`
-                    );
-
-                    command.execute(message).catch((error) => {
-                        logger.error(error, error.message);
-                    });
-                    return;
                 }
-            }
-
-            const argumentParser = await command.parseMessageArguments(message, messageContent[0]);
-
-            if (argumentParser.success) {
-                const args = argumentParser.value;
-
-                logger.info(
-                    {
-                        command: { name: command.name, source: 'message' },
-                        guild: { id: message.guild?.id ?? 'none' },
-                        user: { id: message.author.id },
-                    },
-                    `Executing command message interaction ${command.name}`
-                );
-
-                command.execute(message, args).catch((error) => {
-                    logger.error(error, error.message);
-                });
             } else {
-                const invalidOption: InvalidCommandInteractionOption = argumentParser.error;
-                await command.sendErrorEmbed(
-                    message,
-                    'Invalid Arguments Provided',
-                    `You provided an invalid argument for \`${
-                        invalidOption.name
-                    }\`, which needs to be a \`${ApplicationCommandOptionTypeToString.get(invalidOption.type)}\`.
+                const argumentParser = await command.parseMessageArguments(message, messageContent[0]);
+                if (!argumentParser.success) {
+                    const invalidOption: InvalidCommandInteractionOption = argumentParser.error;
+                    await command.sendErrorEmbed(
+                        message,
+                        'Invalid Arguments Provided',
+                        `You provided an invalid argument for \`${
+                            invalidOption.name
+                        }\`, which needs to be a \`${ApplicationCommandOptionTypeToString.get(invalidOption.type)}\`.
                     
                     Command Usage: \`${`${prefix}${commandName} ${Help.listArguments(command)}`.trim()}\``
-                );
+                    );
+                    return;
+                }
+                args = argumentParser.value;
             }
-        } else {
-            logger.info(
-                {
-                    command: { name: command.name, source: 'message' },
-                    guild: { id: message.guild?.id ?? 'none' },
-                    user: { id: message.author.id },
-                },
-                `Executing command message interaction ${command.name}`
-            );
-
-            command.execute(message).catch((error) => {
-                logger.error(error, error.message);
-            });
         }
+
+        await runCommand('message', command.name, message.guild?.name, () => command.execute(message, args));
     }
 }

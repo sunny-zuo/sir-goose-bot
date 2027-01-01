@@ -75,7 +75,7 @@ export async function handleDeleteOverride(
             : preview;
         await reportDeletion(choice, targetUser, guild, details, result);
     } catch (error) {
-        logger.error(error, 'Could not delete server override');
+        logger.error({ err: error }, 'Could not delete server override');
 
         await interaction.editReply({
             embeds: [new EmbedBuilder().setColor('Red').setDescription('An unexpected error occurred. Please try again later.')],
@@ -102,7 +102,7 @@ async function reportDeletion(
         interaction.user,
         `Verification override deleted for ${targetUser} by ${interaction.user}.\n${details}\n${status}`,
         'Orange'
-    ).catch((error) => logger.warn(error, 'Failed to log override deletion'));
+    ).catch((error) => logger.warn({ err: error }, 'Failed to log override deletion'));
 
     const embed = new EmbedBuilder()
         .setColor(result.success ? 'Green' : 'Orange')

@@ -25,14 +25,7 @@ export class RoleDeleteEventHandler {
         if (!config || !config.enableVerification) return;
 
         if (configuredRoles(config.verificationRules).some((role) => role.id === deletedRole.id)) {
-            logger.info(
-                {
-                    event: { name: this.eventName },
-                    role: { id: deletedRole.id, name: deletedRole.name },
-                    guild: { id: guild.id },
-                },
-                'A role used for verification was deleted.'
-            );
+            logger.info({ server: guild.name }, 'A verification role was deleted');
 
             await Modlog.logInfoMessage(
                 guild,

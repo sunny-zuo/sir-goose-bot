@@ -1,3 +1,4 @@
+import { logger } from '#util/logger';
 import { type APIEmbed, ChatInputCommandInteraction, MessageFlags } from 'discord.js';
 import type Client from '#src/Client';
 import { AdminConfigCache } from '#util/adminConfigCache';
@@ -130,4 +131,18 @@ it('allows switching away from an unavailable client and blocks an invalid rollb
     delete process.env.FALLBACK_CLIENT_SECRET;
     await changeMode('primary');
     expect(await verificationMode()).toBe('primary');
+});
+
+it('logs only a validated Microsoft mode after saving, including when restoring the default', async () => {
+    const log = jest.mocked(logger.info).mockClear();
+    await adminConfig('set', { key: 'other-setting', value: 'secret', comment: 'private' });
+    await adminConfig('delete', { key: 'other-setting' });
+    await changeMode('arbitrary');
+    expect(log).not.toHaveBeenCalled();
+    await adminConfig('set', { key: VERIFICATION_APP_KEY, value: 'fallback', comment: 'private' });
+    await changeMode(null);
+    expect(log.mock.calls).toEqual([
+        [{ mode: 'fallback' }, 'Microsoft sign-in mode changed'],
+        [{ mode: 'primary' }, 'Microsoft sign-in mode reset'],
+    ]);
 });

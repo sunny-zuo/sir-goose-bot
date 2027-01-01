@@ -67,7 +67,7 @@ export async function reviewRuleImport(interaction: ModalSubmitInteraction | But
         if (config.enableVerification) await offerBulkSync(choice, { title: 'Rules saved', released: draft.released });
         else await offerEnable(choice, config.updatedAt, draft.released);
     } catch (error) {
-        logger.error({ guildId: guild.id, error: error?.name }, 'Could not finish rule import');
+        logger.error({ server: guild.name, err: error }, 'Could not finish rule import');
         const content = saved
             ? 'Rules saved. Check roles with `/verifycheck` before retrying a sync.'
             : 'I couldn’t finish the import. Check `/verifyrules` before trying again.';

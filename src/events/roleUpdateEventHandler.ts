@@ -31,14 +31,7 @@ export class RoleUpdateEventHandler {
         const matches = configuredRoles(config.verificationRules).filter((role) => role.id === oldRole.id);
         if (matches.length) {
             for (const role of matches) role.name = newRole.name;
-            logger.info(
-                {
-                    event: { name: this.eventName },
-                    role: { id: newRole.id, oldName: oldRole.name, newName: newRole.name },
-                    guild: { id: guild.id },
-                },
-                'Automatically updating renamed role in verification rules'
-            );
+            logger.info({ server: guild.name }, 'Updating renamed verification role');
 
             await config.save();
             await Modlog.logInfoMessage(

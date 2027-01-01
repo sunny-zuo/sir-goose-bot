@@ -39,7 +39,7 @@ class Goose extends ChatCommand {
 
             await interaction.editReply({ embeds: [embed] });
         } catch (e) {
-            logger.error(e, e.message);
+            logger.error({ err: e }, 'Goose command failed');
 
             await interaction.editReply({ content: 'We ran into an error fetching a random goose image. Please try again later :(' });
         }

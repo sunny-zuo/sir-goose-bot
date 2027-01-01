@@ -1,3 +1,5 @@
+import { registry } from '#src/observability/metrics';
+import { readMetric } from '#src/observability/__tests__/readMetric';
 import { hash } from 'node:crypto';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -10,6 +12,7 @@ import { AdminConfigCache } from '#util/adminConfigCache';
 import { VERIFICATION_APP_KEY } from '#services/verificationSettings';
 import { issueVerificationLink } from '#services/verificationLinks';
 import { startWebApp } from '../app';
+import * as microsoft from '../microsoft';
 
 jest.mock('#services/roleAssignmentService', () => ({ assignAllRoles: jest.fn() }));
 const mockLogs: string[] = [];
@@ -61,6 +64,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
     mockLogs.length = 0;
+    registry.resetMetrics();
     sync.mockReset().mockImplementation((_client, _discordId, options) => {
         options!.onResult!(guildId, { name: 'CS Club', roles: ['Student'] });
         return Promise.resolve(syncResult);
@@ -242,6 +246,12 @@ describe('switching Microsoft apps', () => {
         expect(await complete(useBackup ? primary : fallback)).toContain('/verify');
         expect(provider).toHaveBeenCalledTimes(2);
         expect(sync).toHaveBeenCalledTimes(1);
+        expect(await readMetric('sign_in_redirects_total', { issuer: 'primary' })).toBe(1);
+        expect(await readMetric('sign_in_redirects_total', { issuer: 'fallback' })).toBe(1);
+        expect(await readMetric('sign_in_callbacks_total', { issuer: winner })).toBe(1);
+        expect(await readMetric('sign_in_results_total', { issuer: winner, result: 'linked' })).toBe(1);
+        expect(await readMetric('profiles_saved_total', { kind: 'refresh' })).toBe(1);
+        expect(await readMetric('verification_entry_total', { event: 'invalid_state' })).toBe(1);
     });
 
     it('recovers on the same link after the primary secret expires, without an automatic retry', async () => {
@@ -257,6 +267,25 @@ describe('switching Microsoft apps', () => {
         expect(retry.location.searchParams.get('client_id')).toBe('backup');
         expect(await complete(retry)).toBe(success);
         expect((provider.mock.calls[1][1]?.body as URLSearchParams).get('client_id')).toBe('backup');
+        expect(sync).toHaveBeenCalledTimes(1);
+        expect(await readMetric('sign_in_results_total', { issuer: 'primary', result: 'invalid_client' })).toBe(1);
+        expect(await readMetric('last_invalid_client_timestamp_seconds', { issuer: 'primary' })).toBeGreaterThan(0);
+        expect(await readMetric('last_linked_timestamp_seconds', { issuer: 'primary' })).toBe(0);
+        expect(await readMetric('last_linked_timestamp_seconds', { issuer: 'fallback' })).toBeGreaterThan(0);
+    });
+
+    it('can observe redirects but no callbacks when a student stops at Microsoft', async () => {
+        const first = await begin();
+        await begin(first.url);
+        expect(provider).not.toHaveBeenCalled();
+        expect(sync).not.toHaveBeenCalled();
+        expect(await UserModel.findOne({ discordId }).lean()).toMatchObject(old);
+        await setMode('fallback');
+        expect(await complete(await begin(first.url))).toBe(success);
+        expect(await readMetric('verification_entry_total', { event: 'link_issued' })).toBe(1);
+        expect(await readMetric('sign_in_redirects_total', { issuer: 'primary' })).toBe(2);
+        expect(await readMetric('sign_in_callbacks_total', { issuer: 'primary' })).toBe(0);
+        expect(await readMetric('sign_in_callbacks_total', { issuer: 'fallback' })).toBe(1);
         expect(sync).toHaveBeenCalledTimes(1);
     });
 
@@ -344,6 +373,7 @@ it('links a first-time user without exposing pending credentials on ordinary pro
     const users = await UserModel.find({ discordId }).lean();
     expect(users).toHaveLength(1);
     expect(users[0]).toMatchObject({ verified: true, uwid: 'new' });
+    expect(await readMetric('profiles_saved_total', { kind: 'new' })).toBe(1);
 });
 
 it('rejects retired buttons, absent, malformed or unknown state before calling Microsoft', async () => {
@@ -525,6 +555,9 @@ it.each([
     expect(await complete(first)).toContain('/verify');
     expect(provider).not.toHaveBeenCalled();
     expect(await complete(second)).toBe(success);
+    const reason = query === 'error=access_denied' ? 'cancelled' : query === 'code=' ? 'interrupted' : 'provider_error';
+    expect(await readMetric('sign_in_callbacks_total', { issuer: 'primary' })).toBe(2);
+    expect(await readMetric('sign_in_results_total', { result: reason })).toBe(1);
 });
 
 it('handles database failures on entry and callback without exposing details or losing the link', async () => {
@@ -546,6 +579,61 @@ it('handles database failures on entry and callback without exposing details or 
     expect(await UserModel.findOne({ discordId }).lean()).toMatchObject(old);
     expect(provider).not.toHaveBeenCalled();
     expect(await complete(await begin(url))).toBe(success);
+    expect(await readMetric('verification_entry_total', { event: 'start_failed' })).toBe(1);
+    expect(await readMetric('verification_entry_total', { event: 'claim_failed' })).toBe(1);
+});
+
+it.each([
+    [400, JSON.stringify({ error: 'invalid_grant', error_description: 'private details' }), 'invalid_grant'],
+    [401, JSON.stringify({ error: 'invalid_client', error_description: 'private details' }), 'invalid_client'],
+    [500, JSON.stringify({ error: 'invalid_client' }), 'token_failed'],
+    [400, JSON.stringify({ error: 'invalid_client', extra: 'x'.repeat(8192) }), 'token_failed'],
+    [400, 'private details', 'token_failed'],
+    [200, '"invalid_client"', 'token_failed'],
+] as const)('bounds and classifies a token rejection with HTTP %i', async (status, body, reason) => {
+    const session = await begin();
+    provider.mockResolvedValueOnce(new Response(body, { status }));
+    expect(await complete(session)).toContain('temporarily unavailable');
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect(await readMetric('sign_in_results_total', { issuer: 'primary', result: reason })).toBe(1);
+    expect(mockLogs.join('')).not.toContain('private details');
+    expect(sync).not.toHaveBeenCalled();
+});
+
+it('only attributes invalid credentials to the token exchange, never to callback parameters or Graph', async () => {
+    const first = await begin();
+    await complete(first, 'error=invalid_client');
+    provider
+        .mockResolvedValueOnce(Response.json({ access_token: 'private-token' }))
+        .mockResolvedValueOnce(Response.json({ error: 'invalid_client' }, { status: 401 }));
+    await complete(await begin(first.url));
+    expect(await readMetric('sign_in_results_total', { result: 'provider_error' })).toBe(1);
+    expect(await readMetric('sign_in_results_total', { result: 'graph_failed' })).toBe(1);
+    expect(await readMetric('last_invalid_client_timestamp_seconds')).toBe(0);
+    expect(sync).not.toHaveBeenCalled();
+});
+
+it('records an unexpected error after claiming the callback exactly once', async () => {
+    const session = await begin();
+    jest.spyOn(microsoft, 'microsoftProfile').mockRejectedValueOnce(new Error('private profile details'));
+    expect(await complete(session)).toContain('temporarily unavailable');
+    expect(await readMetric('sign_in_results_total', { result: 'unexpected' })).toBe(1);
+    expect(await readMetric('verification_entry_total', { event: 'claim_failed' })).toBe(0);
+    expect(mockLogs.join('')).not.toContain('private profile details');
+    expect(sync).not.toHaveBeenCalled();
+});
+
+it('reports an unsuccessful profile save separately and allows a fresh attempt', async () => {
+    const session = await begin();
+    jest.spyOn(UserModel, 'updateOne').mockImplementationOnce(() => {
+        throw new Error('sensitive database details');
+    });
+    expect(await complete(session)).toContain('temporarily unavailable');
+    expect(await readMetric('sign_in_results_total', { result: 'save_failed' })).toBe(1);
+    expect(await readMetric('sign_in_results_total', { result: 'linked' })).toBe(0);
+    expect(mockLogs.join('')).not.toContain('sensitive database details');
+    expect(sync).not.toHaveBeenCalled();
+    expect(await complete(await begin(session.url))).toBe(success);
 });
 
 it('allows retry after cancellation or provider failure without replacing the previous profile', async () => {
@@ -592,6 +680,8 @@ it('keeps a successful link even if Discord sync fails', async () => {
     microsoftReturns({ ...graph, givenName: 'New', surname: 'Student' });
     const key = await receipt(await callback(await begin()));
     expect(await result(key)).toMatchObject({ status: 'notice', message: expect.stringContaining('/verify') });
+    expect(await readMetric('sign_in_results_total', { result: 'linked' })).toBe(1);
+    expect(await readMetric('post_link_checks_total', { result: 'interrupted' })).toBe(1);
     expect(await UserModel.findOne({ discordId }).lean()).toMatchObject({
         verified: true,
         uwid: 'new',

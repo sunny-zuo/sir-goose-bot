@@ -12,7 +12,7 @@ export async function overrideAccessError(interaction: RepliableInteraction): Pr
         const config = await GuildConfigCache.fetchConfig(interaction.guild.id);
         if (!config.enableVerification) return `Verification is not enabled in this server.\n\n${verificationSetupHint}`;
     } catch (error) {
-        logger.error(error, 'Could not check verification override access');
+        logger.error({ err: error }, 'Could not check verification override access');
         return 'I couldn’t check the verification settings. Please try again later.';
     }
 }
