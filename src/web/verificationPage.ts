@@ -1,3 +1,5 @@
+import { SUPPORT_SERVER_URL } from '#util/constants';
+
 const tryAgain = 'Return to Discord and select Verify again. Your account and roles haven’t changed.';
 const retryLater = 'In a few minutes, return to Discord and select Verify again.';
 
@@ -46,7 +48,7 @@ export function verificationPage(page: keyof typeof pages) {
         <div class="bar">
             <img src="/assets/goose.png" alt="" width="50" height="50">
             Sir Goose
-            <a href="https://discord.gg/KHByMmrrw2">Get help<span aria-hidden="true"> ↗</span></a>
+            <a href="${SUPPORT_SERVER_URL}">Get help<span aria-hidden="true"> ↗</span></a>
         </div>
     </header>
     <main>

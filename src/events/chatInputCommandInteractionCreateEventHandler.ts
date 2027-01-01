@@ -1,13 +1,12 @@
 import { MessageFlags, EmbedBuilder, Interaction, PermissionsBitField } from 'discord.js';
 import Client from '#src/Client';
+import { SUPPORT_SERVER_URL } from '#util/constants';
 import { logger } from '#util/logger';
 
 export class ChatInputCommandInteractionCreateEventHandler {
     readonly eventName = 'interactionCreate';
     readonly unknownErrorEmbed = new EmbedBuilder()
-        .setDescription(
-            'An unexpected error occured. Please try again or ask for help in the [support server](https://discord.gg/KHByMmrrw2).'
-        )
+        .setDescription(`An unexpected error occurred. Please try again or [join the support server](${SUPPORT_SERVER_URL}).`)
         .setColor('Red');
 
     constructor(readonly client: Client) {}

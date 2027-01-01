@@ -1,8 +1,12 @@
-import { MessageFlags, ButtonInteraction, EmbedBuilder } from 'discord.js';
+import { MessageFlags, ButtonInteraction, EmbedBuilder, inlineCode } from 'discord.js';
 import { ButtonInteractionHandler } from './buttonInteractionHandler';
 import { Cooldown } from '#util/cooldown';
-import { PRIVACY_POLICY_URL } from '#util/constants';
+import { PRIVACY_POLICY_URL, SUPPORT_SERVER_URL } from '#util/constants';
 import Client from '#src/Client';
+
+const inboxGuide = 'https://uwaterloo.ca/microsoft-365/getting-started/accessing-your-microsoft-365-account';
+const signInGuide =
+    'https://uwaterloo.atlassian.net/wiki/spaces/ISTKB/pages/269156662/AADSTS50107%2BRequested%2BFederation%2BRealm%2BObject%2BError';
 
 export class VerificationLearnMore implements ButtonInteractionHandler {
     readonly client: Client;
@@ -14,7 +18,22 @@ export class VerificationLearnMore implements ButtonInteractionHandler {
         this.cooldown = new Cooldown(60, 3);
     }
 
-    async execute(interaction: ButtonInteraction): Promise<void> {
+    async execute(interaction: ButtonInteraction, topic?: string): Promise<void> {
+        if (topic === 'verify' || topic === 'reverify') {
+            const help = new EmbedBuilder()
+                .setTitle('Trouble signing in?')
+                .setColor('Blue')
+                .setDescription(
+                    [
+                        `**New to Waterloo?** Wait until you can open your [Waterloo inbox](${inboxGuide}), then run ${inlineCode('/' + topic)} again.`,
+                        `Seeing \`AADSTS50107\`? [Waterloo’s guide](${signInGuide}) explains what to try.`,
+                        `**Still stuck?** [Join the support server](${SUPPORT_SERVER_URL}) and share just the error code and when it happened. Keep your verification link private.`,
+                    ].join('\n\n')
+                );
+            await interaction.reply({ embeds: [help], flags: MessageFlags.Ephemeral });
+            return;
+        }
+
         const embed = new EmbedBuilder().setTitle('Verification FAQ').setColor('Blue').setTimestamp();
 
         embed.addFields([
