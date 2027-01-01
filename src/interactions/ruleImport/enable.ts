@@ -1,5 +1,5 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonInteraction, ButtonStyle, EmbedBuilder, ModalSubmitInteraction } from 'discord.js';
-import { offerBulkSync } from '#commands/chat/verification/verifyall';
+import { offerBulkSync } from '../bulkSync/flow';
 import { enableSavedRules } from '#services/ruleImport';
 import type { RoleData } from '#types/Verification';
 import { logger } from '#util/logger';

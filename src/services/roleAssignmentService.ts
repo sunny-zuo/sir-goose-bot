@@ -25,7 +25,8 @@ export type SyncProblem =
     | (ResultError<'banned'> & { bannedUserId: string })
     | WriteFailure;
 
-export type AssignmentResult = ResultSuccess<RolePlan & { nicknameChanged: boolean }> | SyncProblem;
+export type RoleUpdate = RolePlan & { nicknameChanged: boolean };
+export type AssignmentResult = ResultSuccess<RoleUpdate> | SyncProblem;
 export type RolePreview = ResultSuccess<RolePlan> | SyncProblem;
 export type AdminSyncPreview = ResultSuccess<RolePlan> & { hasGuildOverride: boolean };
 
@@ -39,11 +40,13 @@ type PreparedMember = {
 
 type PreviewRequest = { kind: 'override-preview'; change?: GuildOverrideChange } | { kind: 'admin-sync' };
 
+export type BulkRequest = { kind: 'bulk'; revision: number | undefined; cleanup: readonly RoleData[]; refresh?: boolean };
+
 type SyncRequest =
     | { kind: 'sync' | 'verify' }
     | { kind: 'create-override' | 'delete-override'; approved: RolePlan }
     | { kind: 'admin-sync'; approved: RolePlan; requestedBy: Snowflake }
-    | { kind: 'bulk'; revision: number | undefined; cleanup: readonly RoleData[] };
+    | BulkRequest;
 
 type RoleMember = {
     member: GuildMember;
@@ -117,8 +120,8 @@ async function prepareMember(
 
         const bulk = request.kind === 'bulk' ? request : undefined;
         const data = await loadRoleMember(guild, userId, {
-            // Bulk runs fetch the guild first. Queued writes need a fresh snapshot.
-            force: !bulk || forceRefresh,
+            // A full scan loads every member up front. Targeted retries and queued writes need fresh roles.
+            force: !bulk || bulk.refresh || forceRefresh,
             change: request.kind === 'override-preview' ? request.change : undefined,
             skipUnverified: !!bulk && !initial.verificationRules?.unverified?.roles?.length,
         });
@@ -214,13 +217,24 @@ export async function assignGuildRoles(guild: Guild, userId: string, request: Sy
     }
 }
 
-async function syncMember(guild: Guild, userId: string, request: SyncRequest, queued: boolean): Promise<AssignmentResult> {
-    let prepared = await prepareMember(guild, userId, request, queued);
+async function prepareForSync(guild: Guild, userId: string, request: SyncRequest, queued: boolean) {
+    const prepared = await prepareMember(guild, userId, request, queued);
     // A failed read made no writes. Retry once with fresh Discord data and the
     // same approved config revision. Never replay a partially applied plan.
-    if (!prepared.success && prepared.error === 'lookup-failed') {
-        prepared = await prepareMember(guild, userId, request, true);
-    }
+    if (!prepared.success && prepared.error === 'lookup-failed') return prepareMember(guild, userId, request, true);
+    return prepared;
+}
+
+export async function previewBulkRoles(guild: Guild, userId: string, request: BulkRequest): Promise<AssignmentResult> {
+    const pending = activeSyncs.get(`${guild.id}:${userId}`);
+    await pending;
+    const prepared = await prepareForSync(guild, userId, request, !!pending);
+    if (!prepared.success) return prepared;
+    return { success: true, value: { ...prepared.value.plan, nicknameChanged: plannedNickname(prepared.value) !== undefined } };
+}
+
+async function syncMember(guild: Guild, userId: string, request: SyncRequest, queued: boolean): Promise<AssignmentResult> {
+    const prepared = await prepareForSync(guild, userId, request, queued);
     // Overrides have their own audit entry and bulk runs report one summary.
     const log = request.kind === 'verify' || request.kind === 'sync';
     if (!prepared.success) {
@@ -299,14 +313,19 @@ async function logBlocked(guild: Guild, userId: string, problem: SyncProblem): P
     await Modlog.logInfoMessage(guild, 'Verification blocked', `Could not sync <@${userId}>. ${reason}`, 'Red');
 }
 
-async function updateNickname({ member, user, config, plan }: PreparedMember): Promise<boolean> {
-    if (plan.selection.kind === 'unverified' || !user?.verified || !user.givenName || !user.surname) return false;
-    if (!config || (config.renameType !== 'FULL_NAME' && config.renameType !== 'FIRST_NAME')) return false;
-    if (member.nickname && !config.forceRename) return false;
-    if (!member.manageable || !member.guild.members.me?.permissions.has(PermissionsBitField.Flags.ManageNicknames)) return false;
+function plannedNickname({ member, user, config, plan }: PreparedMember): string | undefined {
+    if (plan.selection.kind === 'unverified' || !user?.verified || !user.givenName || !user.surname) return;
+    if (!config || (config.renameType !== 'FULL_NAME' && config.renameType !== 'FIRST_NAME')) return;
+    if (member.nickname && !config.forceRename) return;
+    if (!member.manageable || !member.guild.members.me?.permissions.has(PermissionsBitField.Flags.ManageNicknames)) return;
     const name = config.renameType === 'FIRST_NAME' ? user.givenName.split(' ')[0] : `${user.givenName} ${user.surname}`;
-    if (member.nickname === name) return false;
-    await member.setNickname(name);
+    if (member.nickname !== name) return name;
+}
+
+async function updateNickname(prepared: PreparedMember): Promise<boolean> {
+    const name = plannedNickname(prepared);
+    if (name === undefined) return false;
+    await prepared.member.setNickname(name);
     return true;
 }
 
