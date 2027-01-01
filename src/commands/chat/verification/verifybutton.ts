@@ -13,6 +13,7 @@ import {
 } from 'discord.js';
 import { ChatCommand } from '../ChatCommand';
 import Client from '#src/Client';
+import { SUPPORT_SERVER_URL } from '#util/constants';
 
 export class VerifyButton extends ChatCommand {
     private static readonly options: ApplicationCommandOption[] = [
@@ -61,7 +62,7 @@ export class VerifyButton extends ChatCommand {
                 embeds: [
                     new EmbedBuilder().setColor(Colors.Red).setDescription(
                         `Something went wrong trying to create the verification button. This might be because I do not have permissions to send messages in this channel.\n
-                            If everything looks correct on your end, consider asking for help in [the support server](https://discord.gg/KHByMmrrw2).`
+                            If everything looks correct on your end, consider asking for help in [the support server](${SUPPORT_SERVER_URL}).`
                     ),
                 ],
             });

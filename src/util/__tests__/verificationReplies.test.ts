@@ -4,7 +4,7 @@ import { ReVerify } from '#commands/chat/verification/reverify';
 import { GuildConfigCache } from '#util/guildConfigCache';
 import { logger } from '#util/logger';
 import { Modlog } from '#util/modlog';
-import { VERIFICATION_GUIDE_URL } from '#util/constants';
+import { SUPPORT_SERVER_URL, VERIFICATION_GUIDE_URL } from '#util/constants';
 import { GuildMemberAddEventHandler } from '#src/events/guildMemberAddEventHandler';
 import { ButtonInteractionCreateEventHandler } from '#src/events/buttonInteractionCreateEventHandler';
 import { ButtonInteraction, ChatInputCommandInteraction, GuildMember, MessageFlags } from 'discord.js';
@@ -222,6 +222,32 @@ describe('verification link delivery', () => {
         expect(editReply).toHaveBeenCalledWith(original);
         expect(response().title).toBe(original.embeds[0].toJSON().title);
         expect(JSON.stringify(jest.mocked(Modlog.logUserAction).mock.calls)).not.toContain('/verify/');
+    });
+
+    it.each([
+        { command: '/verify', run: verify, closedDMs: false },
+        { command: '/reverify', run: reverify, closedDMs: true },
+    ])('shows private sign-in help from $command without restarting verification', async ({ command, run, closedDMs }) => {
+        const { interaction, send, editReply } = request();
+        if (closedDMs) send.mockRejectedValueOnce(new Error('DMs disabled'));
+        await run.execute(interaction);
+        const message = (closedDMs ? editReply : send).mock.calls[0][0];
+        const row = message.components[0].toJSON();
+        const [id, topic] = row.components.find((button: { label: string }) => button.label === 'Trouble signing in?').custom_id.split('|');
+        jest.clearAllMocks();
+
+        const reply = jest.fn();
+        await buttons.get(id)!.execute({ reply } as unknown as ButtonInteraction, topic);
+
+        const result = reply.mock.calls[0][0];
+        expect(result.flags).toBe(MessageFlags.Ephemeral);
+        const { description } = result.embeds[0].toJSON();
+        expect(description).toContain(command);
+        expect(description).toContain('AADSTS50107');
+        expect(description).toContain(SUPPORT_SERVER_URL);
+        expect(JSON.stringify(result)).not.toContain(row.components[0].url);
+        expect(UserModel.updateOne).not.toHaveBeenCalled();
+        expect(roles.assignGuildRoles).not.toHaveBeenCalled();
     });
 
     it('posts a public Verify button without a personal link and gives private help on the existing ID', async () => {
