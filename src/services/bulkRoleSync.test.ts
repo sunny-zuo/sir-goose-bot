@@ -8,25 +8,28 @@ afterEach(() => jest.restoreAllMocks());
 const scope = { revision: 123, cleanup: [] };
 // Use IDs above Number.MAX_SAFE_INTEGER. The cursor is the highest user ID on the page.
 const first = 1000000000000000000n;
-const page = new Map(Array.from({ length: 1000 }, (_, n) => [String(first + BigInt(999 - n)), {}]));
+const human = { user: { bot: false } };
+const bot = { user: { bot: true } };
+const page = new Map(Array.from({ length: 1000 }, (_, n) => [String(first + BigInt(999 - n)), n === 0 ? bot : human] as const));
 const next = String(first + 1000n);
 
-it('can scan a large server twice in quick succession and visit each member once per pass', async () => {
-    const list = jest.fn(({ after }) => Promise.resolve(after ? new Map([[next, {}]]) : page));
+it('visits each person once per pass even when a bot has the highest ID on a full page', async () => {
+    const list = jest.fn(({ after }) => Promise.resolve(after ? new Map([[next, human]]) : page));
     const guild = { id: 'guild', members: { list } } as unknown as Guild;
-    const skipped = { success: false, error: 'bot' } as const;
+    const skipped = { success: false, error: 'unverified' } as const;
     const preview = jest.spyOn(assignment, 'previewBulkRoles').mockResolvedValue(skipped);
     const sync = jest.spyOn(assignment, 'assignGuildRoles').mockResolvedValue(skipped);
     const signal = new AbortController().signal;
     for (const kind of ['preview', 'sync'] as const) {
         const result = await runBulkSync(guild, { ...scope, kind }, signal, jest.fn());
-        expect(result).toMatchObject({ outcome: 'complete', total: 1001, processed: 1001, skipped: 1001 });
+        expect(result).toMatchObject({ outcome: 'complete', total: 1000, processed: 1000, skipped: 1000 });
         if (kind === 'preview') expect(sync).not.toHaveBeenCalled();
     }
     expect(list).toHaveBeenCalledTimes(4);
     expect(list).toHaveBeenNthCalledWith(2, { limit: 1000, after: String(first + 999n) });
+    const people = [...page.keys()].slice(1).concat(next);
     for (const calls of [preview.mock.calls, sync.mock.calls]) {
-        expect(calls.map(([, id]) => id)).toEqual([...page.keys(), next]);
+        expect(calls.map(([, id]) => id)).toEqual(people);
     }
 });
 
@@ -40,7 +43,7 @@ it('does not start writing if a later page fails to load', async () => {
 });
 
 it('counts members once and keeps the usual role changes separate from optional removals', async () => {
-    const members = new Map(['1', '2', '3', '4', '5'].map((id) => [id, {}]));
+    const members = new Map(['1', '2', '3', '4', '5'].map((id) => [id, human]));
     const guild = { id: 'guild', members: { list: jest.fn().mockResolvedValue(members) } } as unknown as Guild;
     const cleanup = [
         { id: 'old', name: 'Old' },

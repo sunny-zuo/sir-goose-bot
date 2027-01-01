@@ -48,7 +48,7 @@ it('lists every old role before cleanup or a retry, even with long examples and 
     const summary = previewSummary(run, cleanup);
     const preview = summary.embed.toJSON();
     expect(summary.components[0].toJSON().components[1]).toMatchObject({ label: 'Update & remove old roles' });
-    expect(prompt.embed.toJSON().description).toContain('40 roles');
+    expect(prompt.embed.toJSON().description).toContain('40 old roles');
     expect(prompt.components[0].toJSON().components).not.toContainEqual(expect.objectContaining({ custom_id: 'cleanup' }));
     expect(preview.description).toContain('135 role additions · 135 role removals · 3 nickname updates');
     expect(preview.description).toContain('I couldn’t check 5 members');

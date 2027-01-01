@@ -36,6 +36,21 @@ export type BulkProgress = {
 
 export type BulkResult = BulkProgress & { outcome: 'complete' | 'cancelled' | 'settings-changed' | 'interrupted' };
 
+// Each retry processes the previous failures in order. Keep any it did
+// not reach so cancelling a retry cannot make failures disappear.
+export function mergeRetry(previous: BulkResult, retry: BulkResult): BulkResult {
+    return {
+        ...previous,
+        changed: previous.changed + retry.changed,
+        cleanupMembers: previous.cleanupMembers + retry.cleanupMembers,
+        unchanged: previous.unchanged + retry.unchanged,
+        skipped: previous.skipped + retry.skipped,
+        blocked: previous.blocked + retry.blocked,
+        failedIds: retry.failedIds.concat(previous.failedIds.slice(retry.processed)),
+        failures: retry.failures,
+    };
+}
+
 // Cleanup extends the managed set without changing which roles a rule grants.
 // Split out those removals so one read-only scan can show both choices.
 function recordChange(progress: BulkProgress, userId: string, plan: RoleUpdate, retired: ReadonlySet<string>) {
@@ -66,10 +81,12 @@ async function listMemberIds(guild: Guild, signal: AbortSignal) {
     const limit = 1000;
     while (!signal.aborted) {
         const page = await guild.members.list({ limit, after });
-        const batch = [...page.keys()];
-        ids.push(...batch);
-        if (batch.length < limit) break;
-        after = batch.reduce((max, id) => (BigInt(id) > BigInt(max) ? id : max));
+        for (const [id, member] of page) {
+            if (!member.user.bot) ids.push(id);
+        }
+        // Discord paginates the full roster, including bots.
+        if (page.size < limit) break;
+        after = [...page.keys()].reduce((max, id) => (BigInt(id) > BigInt(max) ? id : max));
     }
     return ids;
 }

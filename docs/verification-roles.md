@@ -79,9 +79,9 @@ Sir Goose only offers removal when it can manage and show the entire list and at
 
 #### Progress and recovery
 
-- Only one preview or update can run at a time in a server. The progress bar counts everyone checked, including skipped members. `/verifyall` shows update progress in the channel. Updates after saving rules stay private.
+- Only one preview or update can run at a time in a server. The progress bar and totals exclude bots. Other skipped members still count. `/verifyall` shows update progress in the channel. Updates after saving rules stay private.
 - **Cancel update** stops after the current member. Completed changes stay in place. Run `/verifyall` to apply the current rules again. Check old roles separately if you cancelled their removal.
-- If some updates fail, the admin gets a private report with up to three examples. The **Retry** button shows how many members it will check, including those beyond the examples. It keeps the original removal choice, rechecks permissions and settings, then reads each member’s current roles. If the report expires, check old roles manually.
+- If some updates fail, the admin gets a private report with up to three examples. The **Retry** button shows how many members it will check, including those beyond the examples. It keeps the original removal choice, rechecks permissions and settings, then reads each member’s current roles. The original message shows the revised totals after each retry. If the report expires, check old roles manually.
 
 #### Troubleshooting
 

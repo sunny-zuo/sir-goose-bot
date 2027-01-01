@@ -59,18 +59,18 @@ export function syncPrompt(config: GuildConfig, available: ReadonlyMap<string, R
     }
 
     const saved = ['No roles changed.'];
-    if (receipt) saved.push('To update members later, use `/verifyall`.');
     if (retired.length) {
         const single = retired.length === 1;
-        const roles = single ? oldRoles(retired) : count(retired.length, 'role');
+        const roles = single ? oldRoles(retired) : count(retired.length, 'old role');
         const kept = `Members keep ${oldRoles(retired)}.`;
         lines.push(
             cleanup.length
-                ? `${roles} ${single ? 'is' : 'are'} no longer in your rules. **Update now** leaves ${single ? 'it' : 'them'} in place. **Preview changes** lets you decide whether to remove ${single ? 'it' : 'them'}.`
+                ? `Members keep ${roles} by default. To remove ${single ? 'it' : 'them'}, choose **Preview changes** before leaving this screen.`
                 : kept
         );
         saved.push(kept);
     }
+    if (receipt) saved.push(retired.length ? '`/verifyall` only applies the current rules.' : 'To update members later, use `/verifyall`.');
     const dismissed = new EmbedBuilder()
         .setTitle(receipt?.title ?? 'Update cancelled')
         .setDescription(saved.join(' '))
@@ -199,12 +199,14 @@ export function finalSummary(result: BulkResult, action: BulkAction, kept: reado
     if (outcome === 'complete') {
         if (failedIds.length) {
             title = 'Some roles still need attention';
-            lines.push('Use the private report to retry failed updates.');
+            lines.push(action.kind === 'retry' ? 'See the private report for details.' : 'Use the private report to retry failed updates.');
         } else {
             title = changed ? 'Roles updated' : 'No changes needed';
             if (!changed && !unchanged) lines.push('No eligible members to update.');
             if (kept.length) lines.push(`Members kept ${oldRoles(kept)}.`);
-            if (cleanupMembers) {
+            // A partial write can remove a role before a later addition fails.
+            // After a retry only the member totals are reliable.
+            if (cleanupMembers && action.kind !== 'retry') {
                 const roles = cleanup.length === 1 ? oldRoles(cleanup) : 'old roles';
                 lines.push(`Removed ${roles} from ${count(cleanupMembers, 'verified member')}.`);
             }
@@ -229,6 +231,25 @@ export function finalSummary(result: BulkResult, action: BulkAction, kept: reado
         .setTitle(title)
         .setColor(outcome === 'complete' && !failedIds.length ? 'Green' : 'Orange')
         .setDescription(lines.filter(Boolean).join('\n\n'));
+}
+
+export function retryReceipt(result: BulkResult) {
+    const resolved = result.changed + result.unchanged;
+    const description =
+        resolved === result.total
+            ? resolved === 1
+                ? 'The failed update is resolved.'
+                : `All ${resolved} failed updates are resolved.`
+            : counts(result);
+    return {
+        embeds: [
+            new EmbedBuilder()
+                .setTitle('Retry complete')
+                .setDescription(description)
+                .setColor(result.failedIds.length ? 'Orange' : 'Green'),
+        ],
+        components: [],
+    };
 }
 
 export function privateFailures({ failures, failedIds, outcome }: BulkResult, cleanup: readonly RoleData[]) {

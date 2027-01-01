@@ -72,6 +72,7 @@ function request(action: string, afterPreview?: string) {
     const emitter = new EventEmitter();
     const collector = Object.assign(emitter, { stop: jest.fn(() => emitter.removeAllListeners()) });
     const progress = {
+        id: 'private',
         edit: jest.fn().mockResolvedValue(undefined),
         awaitMessageComponent: jest.fn().mockRejectedValue(expired),
         createMessageComponentCollector: jest.fn().mockReturnValue(collector),
@@ -214,7 +215,8 @@ describe('verification configuration and bulk confirmations', () => {
         expect(saved.verificationRules?.unverified?.roles ?? []).toHaveLength(0);
         expect(saved.verificationRules?.rules[0].roles[0].id).toBe('current');
         const prompt = save.editReply.mock.calls[0][0].embeds[0].toJSON();
-        expect(prompt.description).toContain('<@&old> is no longer');
+        expect(prompt.description).toContain('Members keep <@&old> by default');
+        expect(prompt.description).toContain('**Preview changes** before leaving');
         expect(prompt.footer.text).not.toContain('Restore previous');
         const dismissed = choice.update.mock.calls[0][0].embeds[0].toJSON();
         expect(dismissed.description).toContain('/verifyall');
@@ -342,6 +344,11 @@ describe('verification configuration and bulk confirmations', () => {
         expect(command.guild.members.list).toHaveBeenCalledTimes(2);
         expect(add).not.toHaveBeenCalled();
         expect(remove).not.toHaveBeenCalled();
+        expect(choice.editReply).toHaveBeenLastCalledWith({
+            content: expect.stringContaining('Follow progress in this channel'),
+            embeds: [],
+            components: [],
+        });
         expect(channel.edit.mock.calls.at(-1)![0].embeds[0].toJSON().description).toContain('already up to date');
         expect(JSON.stringify([command.editReply.mock.calls, prompt.edit.mock.calls, channel.edit.mock.calls])).not.toContain('<@1>');
     });
@@ -512,7 +519,7 @@ describe('verification configuration and bulk confirmations', () => {
         const description = save.editReply.mock.calls[0][0].embeds[0].toJSON().description;
         expect(description.match(/<@&old>/g)).toHaveLength(1);
         if (enableVerification) {
-            expect(description).toContain('<@&old> is no longer');
+            expect(description).toContain('Members keep <@&old> by default');
             expect(remove).toHaveBeenCalledTimes(1);
             expect(remove).toHaveBeenCalledWith('old', expect.any(String));
             expect(add).toHaveBeenCalledWith('current', expect.any(String));
@@ -896,6 +903,16 @@ describe('verification configuration and bulk confirmations', () => {
         expect(prompt.awaitMessageComponent).toHaveBeenCalledTimes(1);
     });
 
+    it('excludes bots from progress and skipped counts while still showing skipped people', async () => {
+        const { command, member, members, reports } = request('sync');
+        members.set('2', { ...member, id: '2', user: { bot: true } });
+        members.set('3', { ...member, id: '3' });
+        await offerBulkSync(command as unknown as ChatInputCommandInteraction);
+        expect(command.guild.members.fetch.mock.calls.map(([request]) => request.user)).toEqual(['1', '3']);
+        expect(reports()[0].description).toContain('0/2 members processed');
+        expect(reports().at(-1).description).toBe('1 already up to date. 1 skipped.');
+    });
+
     it('handles a server with no eligible members without claiming any role updates', async () => {
         const { command: interaction, members, add, remove, reports } = request('sync');
         members.clear();
@@ -919,7 +936,7 @@ describe('verification configuration and bulk confirmations', () => {
     });
 
     it.each(['remove', 'add'])('retries the failed cleanup member with fresh roles after %s fails', async (failure) => {
-        const { interaction, choice, followUp, remove, add, member, members, reports } = request('preview', 'cleanup');
+        const { interaction, save, choice, followUp, remove, add, member, members, reports } = request('preview', 'cleanup');
         members.set('2', { ...member, id: '2' });
         remove.mockImplementation((id) => Promise.resolve(member.roles.cache.delete(id)));
         (failure === 'remove' ? remove : add).mockRejectedValueOnce(new Error('Discord rejected the write'));
@@ -939,7 +956,14 @@ describe('verification configuration and bulk confirmations', () => {
         expect(remove).toHaveBeenCalledTimes(failure === 'remove' ? 2 : 1);
         expect(add).toHaveBeenCalledTimes(failure === 'add' ? 2 : 1);
         expect(add).toHaveBeenLastCalledWith('current', expect.any(String));
-        expect(reports().at(-1)).toMatchObject({ title: 'Roles updated', description: expect.stringContaining('Updated 1 member.') });
+        expect(reports().at(-1)).toMatchObject({
+            title: 'Retry complete',
+            description: expect.stringContaining('failed update is resolved'),
+        });
+        const original = save.editReply.mock.calls.at(-1)![0].embeds[0].toJSON();
+        expect(original.title).toBe('Roles updated');
+        expect(original.description).toContain('Updated 1 member. 1 skipped.');
+        expect(original.description).not.toMatch(/retry|couldn’t|<@1>/);
     });
 
     it.each(['permissions', 'settings', 'old role'])('blocks a stale retry after a change to %s', async (change) => {
@@ -972,7 +996,73 @@ describe('verification configuration and bulk confirmations', () => {
         expect(writes.mock.calls.slice(6).map(([, id]) => id)).toEqual(['1', '4', '5', '6']);
         for (const [, , options] of writes.mock.calls) expect(options).toMatchObject({ kind: 'bulk', cleanup: [] });
         expect(choice.followUp.mock.calls[0][0].embeds[0].toJSON().description).not.toMatch(/<@6>|private|<@&old>/);
+        expect(choice.followUp).toHaveBeenCalledTimes(1);
+        expect(choice.editReply).toHaveBeenCalledWith(expect.objectContaining({ allowedMentions: { parse: [] } }));
         expect(choice.webhook.editMessage).toHaveBeenCalledWith('private', { components: [] });
+    });
+
+    it('refreshes the public totals after each retry and keeps the remaining failures in one private report', async () => {
+        const { command, members, member, choice, prompt, progress, followUp } = request('sync');
+        members.set('2', { ...member, id: '2' });
+        members.set('3', { ...member, id: '3' });
+        const failure = { success: false, error: 'update-failed', action: 'add', roleId: 'old' } as const;
+        const plan = { selection: { kind: 'matched', ruleIndex: 0 }, desired: ['old'], remove: [], nicknameChanged: false } as const;
+        const changed = { success: true, value: { ...plan, add: ['old'] } } as const;
+        const writes = jest
+            .spyOn(assignments, 'assignGuildRoles')
+            .mockResolvedValueOnce(changed)
+            .mockResolvedValueOnce(failure)
+            .mockResolvedValueOnce(failure)
+            .mockResolvedValueOnce(changed)
+            .mockResolvedValueOnce(failure)
+            .mockResolvedValueOnce({ success: true, value: { ...plan, add: [] } });
+        const retry = { ...choice, customId: 'retry' };
+        followUp.awaitMessageComponent.mockResolvedValueOnce(retry);
+        progress.awaitMessageComponent.mockResolvedValueOnce(retry);
+
+        await offerBulkSync(command as unknown as ChatInputCommandInteraction);
+
+        expect(writes.mock.calls.map(([, id]) => id)).toEqual(['1', '2', '3', '2', '3', '3']);
+        expect(choice.followUp).toHaveBeenCalledTimes(1);
+        const report = choice.editReply.mock.calls.find(([update]) => update.allowedMentions)![0];
+        expect(report.embeds[0].toJSON().description).toContain('<@3>');
+        expect(report.embeds[0].toJSON().description).not.toContain('<@2>');
+        expect(report.components[0].toJSON().components[0].label).toBe('Retry 1 member');
+        const [partial, complete] = prompt.edit.mock.calls.map(([edit]) => edit.embeds[0].toJSON());
+        expect(partial.description).toContain('Updated 2 members.');
+        expect(partial.description).toContain('updating 1 member');
+        expect(complete.title).toBe('Roles updated');
+        expect(complete.description).toBe('Updated 2 members. 1 already up to date.');
+        expect(JSON.stringify([partial, complete])).not.toContain('<@');
+    });
+
+    it('keeps members the retry did not reach in the original failure count', async () => {
+        const { command, members, member, choice, prompt, collector, followUp } = request('sync');
+        members.set('2', { ...member, id: '2' });
+        const writes = jest.spyOn(assignments, 'assignGuildRoles').mockImplementation((_, _id, options) => {
+            if (options?.kind === 'bulk' && options.refresh) {
+                collector.emit('collect', { ...choice, customId: 'cancelSync' });
+                return Promise.resolve({
+                    success: true,
+                    value: {
+                        selection: { kind: 'no-match' },
+                        desired: [],
+                        add: [],
+                        remove: ['old'],
+                        nicknameChanged: false,
+                    },
+                });
+            }
+            return Promise.resolve({ success: false, error: 'update-failed', action: 'remove', roleId: 'old' });
+        });
+        followUp.awaitMessageComponent.mockResolvedValueOnce({ ...choice, customId: 'retry' });
+        await offerBulkSync(command as unknown as ChatInputCommandInteraction);
+
+        expect(writes.mock.calls.map(([, id]) => id)).toEqual(['1', '2', '1']);
+        const original = prompt.edit.mock.calls.at(-1)![0].embeds[0].toJSON();
+        expect(original.title).toBe('Some roles still need attention');
+        expect(original.description).toContain('Updated 1 member.');
+        expect(original.description).toContain('updating 1 member');
     });
 
     it('warns that a partial cleanup needs manual review without replaying the writes', async () => {

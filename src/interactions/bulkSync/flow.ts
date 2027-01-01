@@ -1,11 +1,20 @@
 import { ButtonInteraction, ChatInputCommandInteraction, ComponentType, EmbedBuilder, Guild, Message, MessageFlags } from 'discord.js';
-import { runBulkSync, type BulkAction, type BulkResult, type BulkScope } from '#services/bulkRoleSync';
+import { mergeRetry, runBulkSync, type BulkAction, type BulkResult, type BulkScope } from '#services/bulkRoleSync';
 import { guildRoleRules } from '#services/guildRoleRules';
 import { GuildConfigCache } from '#util/guildConfigCache';
 import { logger } from '#util/logger';
 import { waitForButton } from '#util/message';
 import { canManageVerification } from '#util/verificationAccess';
-import { cancelAction, finalSummary, previewSummary, privateFailures, progressEmbed, syncPrompt, type SyncReceipt } from './views';
+import {
+    cancelAction,
+    finalSummary,
+    previewSummary,
+    privateFailures,
+    progressEmbed,
+    retryReceipt,
+    syncPrompt,
+    type SyncReceipt,
+} from './views';
 
 // Only a scan or a write holds the server. Waiting for an admin never does.
 const activeGuilds = new Set<string>();
@@ -13,7 +22,7 @@ const activeGuilds = new Set<string>();
 type Prompt =
     | { kind: 'offer'; source: ChatInputCommandInteraction | ButtonInteraction; message: Message }
     | { kind: 'preview'; source: ButtonInteraction; message: Message; canRemove: boolean }
-    | { kind: 'retry'; source: ButtonInteraction; message: Message; retry: BulkAction };
+    | { kind: 'retry'; source: ButtonInteraction; message: Message; summary: BulkResult; retry: BulkAction };
 
 async function closePrompt(prompt: Prompt, choice: ButtonInteraction | null, dismissed?: EmbedBuilder) {
     // Keep the private report readable after its buttons expire.
@@ -108,13 +117,31 @@ export async function offerBulkSync(interaction: ChatInputCommandInteraction | B
             continue;
         }
 
-        if (!result.failedIds.length || !canManageVerification(choice)) return;
-        const details = privateFailures(result, action.cleanup);
-        const message = await choice
-            .followUp({ flags: MessageFlags.Ephemeral, ...details })
-            .catch((error) => logger.warn({ err: error, guildId: guild.id }, 'Could not deliver private verification details'));
-        if (!message || !details.components.length) return;
-        prompt = { kind: 'retry', source: choice, message, retry: { ...action, kind: 'retry', memberIds: result.failedIds } };
+        let summary: BulkResult = result;
+        if (prompt.kind === 'retry') {
+            summary = mergeRetry(prompt.summary, result);
+            // Only the overall totals belong on the original message. The retry itself stays private.
+            const kept = action.cleanup.length ? [] : cleanup;
+            const update = { embeds: [finalSummary(summary, action, kept)] };
+            await (receipt ? interaction.editReply(update) : original.edit(update)).catch((err) =>
+                logger.warn({ err, guildId: guild.id }, 'Could not refresh bulk update totals')
+            );
+        }
+
+        const details = result.failedIds.length && canManageVerification(choice) ? privateFailures(result, action.cleanup) : undefined;
+        let message: Message | undefined;
+        try {
+            if (action.kind === 'retry' && result.outcome === 'complete') {
+                message = await choice.editReply({ content: null, ...(details ?? retryReceipt(result)) });
+            } else if (details) {
+                message = await choice.followUp({ flags: MessageFlags.Ephemeral, ...details });
+            }
+        } catch (error) {
+            logger.warn({ err: error, guildId: guild.id }, 'Could not deliver private verification details');
+            return;
+        }
+        if (!message || !details?.components.length) return;
+        prompt = { kind: 'retry', source: choice, message, summary, retry: { ...action, kind: 'retry', memberIds: result.failedIds } };
     }
 }
 
@@ -159,7 +186,9 @@ async function runAction(
     }
     const loading = { content: 'Loading members…', embeds: [], components: [cancelAction(preview)] };
     const isPublic = !!publicMessage && !preview;
-    if (isPublic && fromPreview) await choice.editReply({ components: [] });
+    if (isPublic && fromPreview) {
+        await choice.editReply({ content: 'Update started. Follow progress in this channel.', embeds: [], components: [] });
+    }
     const message = isPublic && fromPreview ? await publicMessage.edit(loading) : await choice.editReply(loading);
     const controller = new AbortController();
     const collector = message.createMessageComponentCollector({
@@ -180,7 +209,10 @@ async function runAction(
     };
     try {
         const result = await runBulkSync(guild, action, controller.signal, (progress) => update(progressEmbed(progress, action)));
-        if (!preview) await update(finalSummary(result, action, kept), true);
+        // A completed retry replaces its private progress with the refreshed report.
+        if (action.kind === 'sync' || (action.kind === 'retry' && result.outcome !== 'complete')) {
+            await update(finalSummary(result, action, kept), true);
+        }
         return result;
     } finally {
         collector.stop();
