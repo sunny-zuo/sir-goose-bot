@@ -142,7 +142,7 @@ describe('AdminConfigCache', () => {
             mockAdminConfigModel.findOneAndUpdate.mockRejectedValue(new Error('Database error'));
 
             await expect(AdminConfigCache.setConfig('key', 'value')).rejects.toThrow('Database error');
-            expect(mockLogger.error).toHaveBeenCalledWith(expect.any(Error), 'Failed to update admin configs in database');
+            expect(mockLogger.error).toHaveBeenCalledWith({ err: expect.any(Error) }, 'Failed to update admin configs in database');
         });
 
         it('should set config with comment', async () => {
@@ -310,7 +310,7 @@ describe('AdminConfigCache', () => {
             await expect(AdminConfigCache.deleteConfig('preview')).rejects.toThrow();
             expect(await AdminConfigCache.getConfig('preview')).toBe('true');
 
-            expect(mockLogger.error).toHaveBeenCalledWith(expect.any(Error), 'Failed to update admin configs in database');
+            expect(mockLogger.error).toHaveBeenCalledWith({ err: expect.any(Error) }, 'Failed to update admin configs in database');
         });
     });
 });

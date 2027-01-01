@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { recordPostLink } from '#src/observability/metrics';
 import type Client from '#src/Client';
 import { assignAllRoles, type ServerRoleUpdate, type SyncProblem } from '#services/roleAssignmentService';
 import { logger } from '#util/logger';
@@ -121,9 +122,11 @@ export function startRoleCheck(client: Client, discordId: string, requestedGuild
             else if ('error' in update && update.error === 'lookup-failed') receipt.missedServer = true;
         },
     })
-        .catch((error: unknown) => {
+        .then((summary) => recordPostLink(summary.failed ? 'failures' : 'complete'))
+        .catch(() => {
+            recordPostLink('interrupted');
             receipt.missedServer = true;
-            logger.error({ error: error instanceof Error ? error.name : 'Unknown error' }, 'Could not update roles after account linking');
+            logger.error('Could not update roles after account linking');
         })
         .finally(() => {
             receipt.main ??= requestedGuildId ? checkFailed : directMessageResult(receipt);

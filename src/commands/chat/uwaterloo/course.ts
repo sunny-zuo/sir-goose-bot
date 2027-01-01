@@ -125,7 +125,7 @@ export class Course extends ChatCommand {
 
             await interaction.editReply({ embeds: [embed] });
         } catch (e) {
-            logger.error(e, `course command error: ${e.message}`);
+            logger.error({ err: e }, 'Course command failed');
 
             await interaction.editReply({
                 embeds: [

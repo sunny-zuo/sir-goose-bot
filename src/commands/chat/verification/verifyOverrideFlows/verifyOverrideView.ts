@@ -65,7 +65,7 @@ export async function handleViewOverride(
         }
         await handleDeleteOverride(choice, targetUser, guild);
     } catch (error) {
-        logger.error(error, 'Error in handleViewSubcommand');
+        logger.error({ err: error }, 'Error in handleViewSubcommand');
 
         await interaction
             .editReply({

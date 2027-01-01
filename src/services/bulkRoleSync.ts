@@ -1,4 +1,5 @@
 import type { Guild } from 'discord.js';
+import { startBulkRun } from '#src/observability/metrics';
 import { logger } from '#util/logger';
 import {
     assignGuildRoles,
@@ -110,25 +111,43 @@ export async function runBulkSync(
         failures: [],
         impact: preview ? { members: 0, additions: 0, removals: 0, nicknames: 0, examples: [], cleanupExamples: [] } : undefined,
     };
+    const context = { server: guild.name, action: action.kind };
+    const failures: Record<string, number> = {};
+    logger.info(context, 'Bulk verification started');
+    const stop = startBulkRun(action.kind);
+
+    function finish(outcome: BulkResult['outcome'], err?: unknown): BulkResult {
+        const { total, processed, changed, unchanged, skipped, blocked, failedIds } = progress;
+        const result = outcome === 'complete' && failedIds.length ? 'with_failures' : outcome;
+        const durationMs = stop(result);
+        const summary = { ...context, result, durationMs, total, processed, changed, unchanged, skipped, blocked, failures };
+        if (outcome === 'interrupted') logger.error({ ...summary, err }, 'Bulk verification interrupted');
+        else logger.info(summary, 'Bulk verification finished');
+        return { ...progress, outcome };
+    }
+
     const retired = new Set(action.cleanup.map(({ id }) => id));
     const request: BulkRequest = { kind: 'bulk', revision: action.revision, cleanup: action.cleanup, refresh: action.kind === 'retry' };
     try {
         const targets = action.kind === 'retry' ? action.memberIds : await listMemberIds(guild, signal);
-        if (signal.aborted) return { ...progress, outcome: 'cancelled' };
+        if (signal.aborted) return finish('cancelled');
         progress.total = targets.length;
         if (targets.length) await report(progress);
         let lastUpdate = Date.now();
         for (const userId of targets) {
             // Finish one member's full update before honoring a cancellation.
-            if (signal.aborted) return { ...progress, outcome: 'cancelled' };
+            if (signal.aborted) return finish('cancelled');
             const result = preview ? await previewBulkRoles(guild, userId, request) : await assignGuildRoles(guild, userId, request);
             if (!result.success && (result.error === 'disabled' || result.error === 'settings-changed')) {
-                return { ...progress, outcome: 'settings-changed' };
+                return finish('settings-changed');
             }
             const status = assignmentStatus(result);
             if (status === 'failed') {
                 progress.failedIds.push(userId);
-                if (!result.success && progress.failures.length < 3) progress.failures.push({ userId, problem: result });
+                if (!result.success) {
+                    failures[result.error] = (failures[result.error] ?? 0) + 1;
+                    if (progress.failures.length < 3) progress.failures.push({ userId, problem: result });
+                }
             } else {
                 progress[status]++;
                 if (status === 'changed' && result.success) recordChange(progress, userId, result.value, retired);
@@ -139,14 +158,8 @@ export async function runBulkSync(
                 lastUpdate = Date.now();
             }
         }
-        const { changed, unchanged, skipped, blocked, failedIds } = progress;
-        logger.info(
-            { guildId: guild.id, action: action.kind, changed, unchanged, skipped, blocked, failed: failedIds.length },
-            'Bulk verification complete'
-        );
-        return { ...progress, outcome: 'complete' };
+        return finish('complete');
     } catch (error) {
-        logger.error({ err: error, guildId: guild.id, processed: progress.processed }, 'Bulk role sync interrupted');
-        return { ...progress, outcome: 'interrupted' };
+        return finish('interrupted', error);
     }
 }

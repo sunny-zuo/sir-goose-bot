@@ -1,3 +1,5 @@
+import { registry } from '#src/observability/metrics';
+import { readMetric } from '#src/observability/__tests__/readMetric';
 import { Guild, type GuildMember, RESTJSONErrorCodes, type Role } from 'discord.js';
 import { GuildMemberAddEventHandler } from '#src/events/guildMemberAddEventHandler';
 import { RoleUpdateEventHandler } from '#src/events/roleUpdateEventHandler';
@@ -71,6 +73,7 @@ describe('verification adapter', () => {
         await mongo.stop();
     });
     beforeEach(async () => {
+        registry.resetMetrics();
         await Promise.all([
             GuildConfigModel.deleteMany({}),
             UserModel.deleteMany({}),
@@ -88,6 +91,7 @@ describe('verification adapter', () => {
         expect(preview).toMatchObject({ success: true, value: { desired: ['verified', 'SE'], remove: ['CS', 'waiting'] } });
         expect(add).not.toHaveBeenCalled();
         expect(remove).not.toHaveBeenCalled();
+        expect(await readMetric('role_assignments_total', { result: 'changed' })).toBe(0);
 
         const result = await assignGuildRoles(guild, discordId);
         expect(result).toMatchObject(preview);
@@ -371,6 +375,7 @@ describe('verification adapter', () => {
         }
         expect(add).not.toHaveBeenCalled();
         expect(remove).not.toHaveBeenCalled();
+        expect(await readMetric('role_assignments_total', { result: 'failed' })).toBe(0);
     });
 
     it('syncs a complete override without requiring sign-in when the user requests verification', async () => {
@@ -456,6 +461,8 @@ describe('verification adapter', () => {
         await UserModel.create(profile);
         fetch.mockRejectedValueOnce(new Error('temporary failure'));
         expect(await assignAllRoles(client, discordId)).toMatchObject({ changed: 1, failed: 0, affectedServers: [] });
+        expect(await readMetric('role_assignments_total', { result: 'changed' })).toBe(1);
+        expect(await readMetric('role_assignments_total', { result: 'failed' })).toBe(0);
         expect(fetch).toHaveBeenCalledTimes(2);
         expect(fetch).toHaveBeenLastCalledWith({ user: discordId, force: true });
         expect(add).toHaveBeenCalledTimes(2);
@@ -507,6 +514,7 @@ describe('verification adapter', () => {
         expect(await assignAllRoles(client, discordId, { onResult })).toMatchObject({ changed: 1, noMatch: 1 });
         expect(onResult).toHaveBeenCalledWith(guildId, { name: 'CS Club', noMatch: true });
         expect(await assignAllRoles(client, discordId)).toMatchObject({ unchanged: 1, noMatch: 1 });
+        expect(await readMetric('role_no_match_total', { source: 'other' })).toBe(2);
     });
 
     it('counts a planned nickname without changing or returning profile names in a bulk preview', async () => {
@@ -605,6 +613,11 @@ describe('verification adapter', () => {
         expect(await assignAllRoles(client, discordId)).toMatchObject({ changed: 1, failed: 0, affectedServers: [] });
         expect([...current.keys()]).toEqual(['verified', 'SE']);
         expect(remove).toHaveBeenCalledTimes(1);
+        for (const result of ['partial', 'failed', 'changed']) {
+            expect(await readMetric('role_assignments_total', { source: 'other', result })).toBe(1);
+        }
+        expect(await readMetric('role_changes_total', { action: 'remove' })).toBe(1);
+        expect(await readMetric('role_changes_total', { action: 'add' })).toBe(2);
     });
 });
 

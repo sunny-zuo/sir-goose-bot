@@ -1,3 +1,5 @@
+import { registry } from '#src/observability/metrics';
+import { readMetric } from '#src/observability/__tests__/readMetric';
 import { VerifyButton } from '#commands/chat/verification/verifybutton';
 import { Verify } from '#commands/chat/verification/verify';
 import { ReVerify } from '#commands/chat/verification/reverify';
@@ -187,6 +189,7 @@ describe('verification link delivery', () => {
         };
         jest.spyOn(roles, 'assignGuildRoles').mockResolvedValue({ success: false, error: 'incomplete-profile' });
         jest.spyOn(Modlog, 'logUserAction').mockResolvedValue(undefined);
+        registry.resetMetrics();
     });
 
     afterEach(() => {
@@ -201,6 +204,7 @@ describe('verification link delivery', () => {
         else expect(roles.assignGuildRoles).toHaveBeenCalledWith(interaction.guild, interaction.user.id, { kind: 'verify' });
         expect(UserModel.updateOne).toHaveBeenCalledTimes(1);
         expect(send).toHaveBeenCalledTimes(1);
+        expect(await readMetric('verification_link_routes_total', { route: 'dm' })).toBe(1);
         const dm = send.mock.calls[0][0];
         expect(dm.embeds[0].toJSON().title).toBe(entry === '/reverify' ? 'Refresh your Waterloo profile' : 'Verify with Waterloo');
         expect(dm.embeds[0].toJSON().description).toContain('Keep this link private');
@@ -218,6 +222,7 @@ describe('verification link delivery', () => {
         expect(deferReply.mock.invocationCallOrder[0]).toBeLessThan(send.mock.invocationCallOrder[0]);
         expect(UserModel.updateOne).toHaveBeenCalledTimes(1);
         expect(send).toHaveBeenCalledTimes(1);
+        expect(await readMetric('verification_link_routes_total', { route: 'private_reply' })).toBe(1);
         const original = send.mock.calls[0][0];
         expect(editReply).toHaveBeenCalledWith(original);
         expect(response().title).toBe(original.embeds[0].toJSON().title);
@@ -382,6 +387,8 @@ describe('verification link delivery', () => {
         expect(response().description).toContain('/verify');
         expect(send).not.toHaveBeenCalled();
         expect(JSON.stringify(jest.mocked(logger.error).mock.calls)).not.toContain('sensitive database error');
+        expect(await readMetric('verification_entry_total', { event: 'request_failed' })).toBe(1);
+        expect(await readMetric('verification_entry_total', { event: 'link_issued' })).toBe(0);
         await verify.execute(interaction);
         expect(send).toHaveBeenCalledTimes(1);
     });

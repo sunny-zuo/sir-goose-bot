@@ -113,10 +113,10 @@ export class GlobalOverride extends ChatCommand {
                     break;
                 default:
                     await interaction.editReply({ content: 'Unknown subcommand.' });
-                    logger.warn(`Unknown subcommand ${subcommand} for globaloverride command`);
+                    logger.warn('Unknown globaloverride subcommand');
             }
         } catch (error) {
-            logger.error(error, `Error executing globaloverride ${subcommand} command`);
+            logger.error({ err: error }, 'Global override command failed');
             const errorMessage = error instanceof Error ? error.message : 'An unexpected error occurred.';
 
             await interaction.followUp({
@@ -239,16 +239,6 @@ export class GlobalOverride extends ChatCommand {
             return;
         }
 
-        logger.info({
-            globalOverride: {
-                message: `Global override created for ${userId}`,
-                userId,
-                department,
-                entranceYear,
-            },
-            user: interaction.user.id,
-        });
-
         const successEmbed = new EmbedBuilder()
             .setTitle('Global Override Created')
             .setColor('Green')
@@ -319,16 +309,6 @@ export class GlobalOverride extends ChatCommand {
             await interaction.editReply('This global override has already been deleted.');
             return;
         }
-
-        logger.info({
-            globalOverride: {
-                message: `Global override deleted for ${userId}`,
-                userId,
-                department: override.department,
-                entranceYear: override.o365CreatedDate?.getUTCFullYear(),
-            },
-            user: interaction.user.id,
-        });
 
         const embed = new EmbedBuilder()
             .setTitle('Global Override Deleted')

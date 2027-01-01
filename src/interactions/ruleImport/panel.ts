@@ -23,7 +23,7 @@ export async function showVerificationRules(interaction: ButtonInteraction | Cha
     if (!interaction.guild) return;
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const settings = await fetchRuleSettings(interaction.guild).catch((error) => {
-        logger.error({ guildId: interaction.guildId, error: error?.name }, 'Could not load verification rules');
+        logger.error({ server: interaction.guild?.name, err: error }, 'Could not load verification rules');
         return null;
     });
     if (!settings) {

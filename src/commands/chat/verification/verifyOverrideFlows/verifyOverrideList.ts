@@ -26,7 +26,7 @@ export async function handleListOverrides(interaction: ChatInputCommandInteracti
     try {
         await showOverrides(interaction, guild);
     } catch (error) {
-        logger.error(error, 'Error in handleListOverrides');
+        logger.error({ err: error }, 'Error in handleListOverrides');
 
         await interaction
             .editReply({
@@ -84,7 +84,7 @@ async function showOverrides(interaction: ChatInputCommandInteraction, guild: Gu
             await interaction.editReply(render(overrides, step));
             if (!overrides.length) collector.stop();
         } catch (error) {
-            logger.error(error, 'Error handling list interaction');
+            logger.error({ err: error }, 'Error handling list interaction');
             const embed = new EmbedBuilder()
                 .setColor('Red')
                 .setDescription('An error occurred while processing your request. Please try again.');
@@ -157,7 +157,7 @@ async function handleUserSelection(interaction: StringSelectMenuInteraction, gui
         const targetUser = await interaction.client.users.fetch(selectedUserId);
         await handleViewOverride(interaction, targetUser, guild);
     } catch (error) {
-        logger.error(error, 'Error fetching user for override view');
+        logger.error({ err: error }, 'Error fetching user for override view');
         await interaction
             .editReply({
                 embeds: [

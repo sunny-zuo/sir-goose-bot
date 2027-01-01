@@ -9,8 +9,6 @@ export class GuildMemberAddEventHandler {
     constructor(readonly client: Client) {}
 
     async execute(member: GuildMember): Promise<void> {
-        logger.info({ event: { name: this.eventName }, guild: { id: member.guild.id }, member: { id: member.id } });
-
         const result = await assignGuildRoles(member.guild, member.id);
         if (!result.success || result.value.selection.kind === 'unverified') return;
 
@@ -32,11 +30,8 @@ export class GuildMemberAddEventHandler {
         }
 
         await member.send({ embeds: [embed] }).catch((error) => {
-            const context = { event: { name: this.eventName }, guild: { id: member.guild.id }, member: { id: member.id } };
-            if (error.code === RESTJSONErrorCodes.CannotSendMessagesToThisUser) {
-                logger.info(context, 'Skipping welcome message because DMs are closed');
-            } else {
-                logger.error({ ...context, error });
+            if (error.code !== RESTJSONErrorCodes.CannotSendMessagesToThisUser) {
+                logger.error({ server: member.guild.name, err: error }, 'Could not send welcome message');
             }
         });
     }

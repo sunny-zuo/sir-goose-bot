@@ -58,7 +58,7 @@ export function loadCustomImports(): void {
             if (data.department) values.departments.push(data.department.trim());
             if (data.entranceYear != null) {
                 if (values.entranceYear !== undefined && values.entranceYear !== data.entranceYear) {
-                    logger.warn(`Conflicting imported entrance years. Using the value from ${file}.`);
+                    logger.warn('Conflicting imported entrance years. Using the later file.');
                 }
                 values.entranceYear = data.entranceYear;
             }
@@ -66,5 +66,5 @@ export function loadCustomImports(): void {
         }
     }
     imports = next;
-    logger.info(`Loaded custom verification data from ${files.length} files`);
+    logger.info({ files: files.length }, 'Loaded custom verification data');
 }

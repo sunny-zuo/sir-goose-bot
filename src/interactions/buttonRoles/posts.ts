@@ -77,12 +77,12 @@ async function persist(prompt: Prompt, message: Message, previous?: Message): Pr
         await prompt.save();
         return message;
     } catch (error) {
-        logger.error({ error: error.name, code: error.code, messageId: message.id }, 'Could not save role buttons');
+        logger.error({ err: error, server: message.guild?.name }, 'Could not save role buttons');
         try {
             if (previous) await message.edit({ embeds: previous.embeds, components: previous.components });
             else await message.delete();
         } catch (rollbackError) {
-            logger.error({ error: rollbackError.name, code: rollbackError.code, messageId: message.id }, 'Could not undo role button post');
+            logger.error({ err: rollbackError, server: message.guild?.name }, 'Could not undo role button post');
             return { error: `I couldn’t finish saving or undo the change. Please check [the post](${message.url}) before trying again.` };
         }
         return { error: 'I couldn’t save the buttons, so I undid the change. Please try again.', retry: true };
@@ -160,7 +160,7 @@ export async function refreshRolePosts(role: Role, action: 'rename' | 'delete') 
         try {
             const post = await fetchPost(role.guild, prompt);
             if (typeof post === 'string') {
-                logger.warn({ messageId: prompt.messageId }, post);
+                logger.warn({ server: role.guild.name }, 'Could not load role buttons');
                 continue;
             }
             const roles =
@@ -170,7 +170,7 @@ export async function refreshRolePosts(role: Role, action: 'rename' | 'delete') 
             const rows = action === 'delete' ? changeRole(post.draft.rows, role.id, 'remove') : post.draft.rows;
             await replacePost(post, { ...post.draft, rows }, roles);
         } catch (error) {
-            logger.warn({ error: error.name, code: error.code, messageId: prompt.messageId }, 'Could not update role buttons');
+            logger.warn({ err: error, server: role.guild.name }, 'Could not update role buttons');
         }
     }
 }

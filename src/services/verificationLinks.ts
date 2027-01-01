@@ -1,4 +1,5 @@
 import { hash, randomBytes } from 'node:crypto';
+import { recordEntry } from '#src/observability/metrics';
 import UserModel, { User } from '#models/user.model';
 import { settingsForUser, verificationMode } from './verificationSettings';
 
@@ -31,6 +32,7 @@ export async function issueVerificationLink(discordId: string, guildId?: string)
         },
         { upsert: true }
     );
+    recordEntry('link_issued');
     return `${settings.origin}/verify/${link}`;
 }
 
@@ -69,13 +71,14 @@ export async function claimSignIn(state: string) {
         { $pull: { verifyAttempts: { stateHash } } },
         { returnDocument: 'before' }
     )
-        .select('discordId verifyLinkHash verifyAttempts verifyRequestedServerId')
+        .select('discordId verifyLinkHash verifyAttempts verifyRequestedServerId verified')
         .lean();
     const attempt = user?.verifyAttempts?.find((item) => item.stateHash === stateHash);
     if (!user?.verifyLinkHash || !attempt) return null;
     return {
         discordId: user.discordId,
         linkHash: user.verifyLinkHash,
+        previouslyVerified: user.verified === true,
         verifier: attempt.verifier,
         clientId: attempt.clientId,
         requestedGuildId: user.verifyRequestedServerId === '-1' ? undefined : user.verifyRequestedServerId,

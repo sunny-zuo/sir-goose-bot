@@ -36,33 +36,27 @@ export default class Client extends Discord.Client {
         for (const ChatCommand of ChatCommands) {
             try {
                 const command = new ChatCommand(this);
-                logger.info({ event: { name: command.name } }, `Registering chat command: ${command.name}`);
-
                 this.chatCommands.set(command.name, command);
             } catch (e) {
-                logger.error(e, e.message);
+                logger.error({ err: e, command: ChatCommand.name }, 'Could not register command');
             }
         }
 
         for (const MessageContextMenuCommand of MessageContextMenuCommands) {
             try {
                 const command = new MessageContextMenuCommand(this);
-                logger.info({ event: { name: command.name } }, `Registering message context menu command: ${command.name}`);
-
                 this.messageContextMenuCommands.set(command.name, command);
             } catch (e) {
-                logger.error(e, e.message);
+                logger.error({ err: e, command: MessageContextMenuCommand.name }, 'Could not register command');
             }
         }
 
         for (const UserContextMenuCommand of UserContextMenuCommands) {
             try {
                 const command = new UserContextMenuCommand(this);
-                logger.info({ event: { name: command.name } }, `Registering user context menu command: ${command.name}`);
-
                 this.userContextMenuCommands.set(command.name, command);
             } catch (e) {
-                logger.error(e, e.message);
+                logger.error({ err: e, command: UserContextMenuCommand.name }, 'Could not register command');
             }
         }
     }
@@ -86,6 +80,6 @@ export default class Client extends Discord.Client {
         }
 
         await guild.commands.set(data);
-        logger.info(`Deployed owner-only commands in admin guild ${guild.name}`);
+        logger.info({ server: guild.name }, 'Deployed owner commands');
     }
 }

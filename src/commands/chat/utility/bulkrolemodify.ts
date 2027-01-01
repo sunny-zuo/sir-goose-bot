@@ -288,14 +288,14 @@ export class BulkRoleModify extends ChatCommand {
                         await member.roles.set(newRoles);
                     }
                 } catch (e) {
-                    logger.error(e, `Failed to modify roles for ${member.user.tag}`);
+                    logger.error({ err: e, server: member.guild.name }, 'Failed to modify roles');
                 }
                 progress++;
                 await new Promise((res) => setTimeout(res, 3000));
             }
         } catch (e) {
             clearInterval(updateInterval);
-            logger.error(e, 'Unknown error in bulkModifyRoles');
+            logger.error({ err: e }, 'Bulk role modification failed');
             await message.edit({
                 embeds: [
                     new EmbedBuilder().setTitle('Error').setDescription('An error occurred during role modification.').setColor('Red'),

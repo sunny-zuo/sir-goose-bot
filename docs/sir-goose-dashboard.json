@@ -1,0 +1,492 @@
+{
+  "__inputs": [{"name":"DS_PROMETHEUS","label":"Prometheus","description":"Grafana Cloud Metrics with the Sir Goose scrape and optional HTTP check.","type":"datasource","pluginId":"prometheus","pluginName":"Prometheus"}],
+  "title": "Sir Goose",
+  "uid": "sir-goose",
+  "tags": ["discord","sir-goose"],
+  "description": "Reach, Microsoft sign-in, verification roles and bot health. Each job represents one running bot.",
+  "editable": true,
+  "schemaVersion": 39,
+  "version": 1,
+  "timezone": "browser",
+  "time": {"from":"now-24h","to":"now"},
+  "refresh": "1m",
+  "templating": {"list":[{"name":"job","label":"Environment","type":"query","datasource":{"type":"prometheus","uid":"${DS_PROMETHEUS}"},"query":"label_values(sir_goose_process_start_time_seconds, job)","refresh":1,"sort":1,"multi":false,"includeAll":false,"current":{"text":"goose-prod","value":"goose-prod"}}]},
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Public check",
+      "description": "External check on /health. No data until a Synthetic Monitoring check named <job>-health is running.",
+      "gridPos": {"x":0,"y":0,"w":4,"h":3},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"min(probe_success{job=\"${job}-health\"})","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"locale","decimals":0,"noValue":"No data","color":{"mode":"fixed","fixedColor":"blue"},"mappings":[{"type":"value","options":{"0":{"text":"Down","color":"red"},"1":{"text":"Up","color":"green"}}}]},"overrides":[]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":28}}
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Discord",
+      "description": "The bot and every gateway shard must be ready.",
+      "gridPos": {"x":4,"y":0,"w":4,"h":3},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"max(sir_goose_discord_ready{job=\"$job\"})","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"locale","decimals":0,"noValue":"No data","color":{"mode":"fixed","fixedColor":"blue"},"mappings":[{"type":"value","options":{"0":{"text":"Down","color":"red"},"1":{"text":"Ready","color":"green"}}}]},"overrides":[]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":28}}
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "MongoDB",
+      "description": "Current connection status in the bot. No test query.",
+      "gridPos": {"x":8,"y":0,"w":4,"h":3},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"max(sir_goose_mongodb_ready{job=\"$job\"})","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"locale","decimals":0,"noValue":"No data","color":{"mode":"fixed","fixedColor":"blue"},"mappings":[{"type":"value","options":{"0":{"text":"Offline","color":"red"},"1":{"text":"Connected","color":"green"}}}]},"overrides":[]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":28}}
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Sign-in mode",
+      "description": "In owner mode only the bot owner uses the backup app. An invalid setting needs attention in /adminconfig view.",
+      "gridPos": {"x":12,"y":0,"w":4,"h":3},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"max by(mode) (sir_goose_sign_in_config{job=\"$job\",mode=~\"primary|owner|fallback\"}) or (0 * max by(mode) (sir_goose_sign_in_config{job=\"$job\",mode=~\"invalid|unknown\"}))","legendFormat":"{{mode}}","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"locale","decimals":0,"noValue":"No data","color":{"mode":"thresholds"},"thresholds":{"mode":"absolute","steps":[{"value":null,"color":"orange"},{"value":1,"color":"blue"}]}},"overrides":[]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"name","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":28}}
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Last scrape",
+      "description": "When Grafana last collected metrics. The default scrape interval is one minute.",
+      "gridPos": {"x":16,"y":0,"w":4,"h":3},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"max(timestamp(sir_goose_process_start_time_seconds{job=\"$job\"})) * 1000","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"dateTimeFromNow","decimals":0,"noValue":"No data","color":{"mode":"fixed","fixedColor":"blue"}},"overrides":[]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":22}}
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Uptime",
+      "gridPos": {"x":20,"y":0,"w":4,"h":3},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"time() - max(sir_goose_process_start_time_seconds{job=\"$job\"})","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"dtdurations","decimals":0,"noValue":"No data","color":{"mode":"fixed","fixedColor":"blue"}},"overrides":[]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":22}}
+    },
+    {"id":7,"type":"row","title":"Community","gridPos":{"x":0,"y":3,"w":24,"h":1},"collapsed":false,"panels":[]},
+    {
+      "id": 8,
+      "type": "stat",
+      "title": "Servers",
+      "description": "Servers in the Discord cache.",
+      "gridPos": {"x":0,"y":4,"w":4,"h":3},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"max(sir_goose_servers{job=\"$job\"})","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"locale","decimals":0,"noValue":"No data","color":{"mode":"fixed","fixedColor":"blue"}},"overrides":[]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":28}}
+    },
+    {
+      "id": 9,
+      "type": "stat",
+      "title": "Memberships",
+      "description": "Sum of server member counts. Includes bots and counts a person once for each server they belong to.",
+      "gridPos": {"x":4,"y":4,"w":4,"h":3},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"max(sir_goose_memberships{job=\"$job\"})","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"locale","decimals":0,"noValue":"No data","color":{"mode":"fixed","fixedColor":"blue"}},"overrides":[]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":28}}
+    },
+    {
+      "id": 10,
+      "type": "stat",
+      "title": "Channels",
+      "description": "Cached Discord channels, as shown by /botstats.",
+      "gridPos": {"x":8,"y":4,"w":4,"h":3},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"max(sir_goose_channels{job=\"$job\"})","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"locale","decimals":0,"noValue":"No data","color":{"mode":"fixed","fixedColor":"blue"}},"overrides":[]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":28}}
+    },
+    {
+      "id": 11,
+      "type": "stat",
+      "title": "Largest server",
+      "description": "Members in the largest server, including bots.",
+      "gridPos": {"x":12,"y":4,"w":4,"h":3},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"max(sir_goose_largest_server_members{job=\"$job\"})","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"locale","decimals":0,"noValue":"No data","color":{"mode":"fixed","fixedColor":"blue"}},"overrides":[]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":28}}
+    },
+    {
+      "id": 12,
+      "type": "stat",
+      "title": "Linked accounts",
+      "description": "Distinct Discord accounts with a verified profile, including people who left. Refreshed daily from MongoDB.",
+      "gridPos": {"x":16,"y":4,"w":4,"h":3},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"max(sir_goose_linked_accounts{job=\"$job\"})","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"locale","decimals":0,"noValue":"No data","color":{"mode":"fixed","fixedColor":"green"}},"overrides":[]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":28}}
+    },
+    {
+      "id": 13,
+      "type": "stat",
+      "title": "Last count",
+      "description": "Last successful snapshot. A failed refresh preserves the previous count.",
+      "gridPos": {"x":20,"y":4,"w":4,"h":3},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"max(sir_goose_linked_accounts_timestamp_seconds{job=\"$job\"}) * 1000","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"dateTimeFromNow","decimals":0,"noValue":"No data","color":{"mode":"fixed","fixedColor":"blue"}},"overrides":[]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":22}}
+    },
+    {
+      "id": 14,
+      "type": "bargauge",
+      "title": "Servers by member count",
+      "description": "Each server with a known member count appears in one group.",
+      "gridPos": {"x":0,"y":7,"w":10,"h":7},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"max(sir_goose_servers_by_size{job=\"$job\",size=\"1–49\"})","legendFormat":"1–49","instant":true,"range":false},
+        {"refId":"B","expr":"max(sir_goose_servers_by_size{job=\"$job\",size=\"50–199\"})","legendFormat":"50–199","instant":true,"range":false},
+        {"refId":"C","expr":"max(sir_goose_servers_by_size{job=\"$job\",size=\"200–499\"})","legendFormat":"200–499","instant":true,"range":false},
+        {"refId":"D","expr":"max(sir_goose_servers_by_size{job=\"$job\",size=\"500–999\"})","legendFormat":"500–999","instant":true,"range":false},
+        {"refId":"E","expr":"max(sir_goose_servers_by_size{job=\"$job\",size=\"1000+\"})","legendFormat":"1000+","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"locale","decimals":0,"noValue":"No data","color":{"mode":"fixed","fixedColor":"blue"},"min":0},"overrides":[]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"horizontal","displayMode":"basic","showUnfilled":true,"valueMode":"color"}
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "New links and refreshes · rolling hour",
+      "description": "An existing verified Discord account counts as a refresh, even after switching Waterloo accounts.",
+      "gridPos": {"x":10,"y":7,"w":14,"h":7},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"round(sum by (kind) (increase(sir_goose_profiles_saved_total{job=\"$job\",kind=~\"new|refresh\"}[1h])))","legendFormat":"{{kind}}","instant":false,"range":true}
+      ],
+      "fieldConfig": {"defaults":{"unit":"locale","decimals":0,"noValue":"No data","color":{"mode":"palette-classic"},"custom":{"drawStyle":"line","fillOpacity":12,"lineWidth":2,"showPoints":"never","axisSoftMin":0,"spanNulls":false}},"overrides":[{"matcher":{"id":"byName","options":"new"},"properties":[{"id":"displayName","value":"New links"}]},{"matcher":{"id":"byName","options":"refresh"},"properties":[{"id":"displayName","value":"Refreshes"}]}]},
+      "options": {"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}}
+    },
+    {"id":16,"type":"row","title":"Microsoft sign-in","gridPos":{"x":0,"y":14,"w":24,"h":1},"collapsed":false,"panels":[]},
+    {
+      "id": 17,
+      "type": "stat",
+      "title": "Returns from Microsoft · last 30 min",
+      "description": "Warn per app after 10 or more redirects without a return for five minutes. Includes retries and cancelled sign-ins. Needs 36 minutes of continuous scrapes. Missing returns alone cannot identify the cause.",
+      "gridPos": {"x":0,"y":15,"w":12,"h":4},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"(2 * (sum by (issuer) (increase(sir_goose_sign_in_callbacks_total{job=\"$job\"}[30m])) > bool 0) + (sum by (issuer) (increase(sir_goose_sign_in_callbacks_total{job=\"$job\"}[30m])) == bool 0) * ((sum by (issuer) (increase(sir_goose_sign_in_redirects_total{job=\"$job\"}[30m])) > bool 0) + 2 * min_over_time(((sum by (issuer) (increase(sir_goose_sign_in_redirects_total{job=\"$job\"}[30m])) >= bool 10) * (sum by (issuer) (increase(sir_goose_sign_in_callbacks_total{job=\"$job\"}[30m])) == bool 0))[5m:1m]))) and on() (max(count_over_time(sir_goose_process_start_time_seconds{job=\"$job\"}[36m])) >= 36)","legendFormat":"{{issuer}}","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"locale","decimals":0,"noValue":"No data","color":{"mode":"fixed","fixedColor":"blue"},"mappings":[{"type":"value","options":{"0":{"text":"No recent attempts","color":"text"},"1":{"text":"No returns yet","color":"blue"},"2":{"text":"Returns seen","color":"green"},"3":{"text":"Possible interruption","color":"orange"}}}]},"overrides":[{"matcher":{"id":"byName","options":"primary"},"properties":[{"id":"displayName","value":"Primary"}]},{"matcher":{"id":"byName","options":"fallback"},"properties":[{"id":"displayName","value":"Backup"}]}]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value_and_name","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":19,"titleSize":14}}
+    },
+    {
+      "id": 18,
+      "type": "stat",
+      "title": "Primary · last success",
+      "description": "Last successful save observed for this app. A restart clears the timestamp until the next sign-in, so the panel uses the latest timestamp seen in the time range.",
+      "gridPos": {"x":12,"y":15,"w":6,"h":4},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"max(max_over_time(sir_goose_last_linked_timestamp_seconds{job=\"$job\",issuer=\"primary\"}[$__range])) * 1000","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"dateTimeFromNow","decimals":0,"noValue":"No data","color":{"mode":"fixed","fixedColor":"blue"},"mappings":[{"type":"value","options":{"0":{"text":"None recorded","color":"text"}}}]},"overrides":[]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":28}}
+    },
+    {
+      "id": 19,
+      "type": "stat",
+      "title": "Backup · last success",
+      "description": "Last successful save observed for this app. A restart clears the timestamp until the next sign-in, so the panel uses the latest timestamp seen in the time range.",
+      "gridPos": {"x":18,"y":15,"w":6,"h":4},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"max(max_over_time(sir_goose_last_linked_timestamp_seconds{job=\"$job\",issuer=\"fallback\"}[$__range])) * 1000","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"dateTimeFromNow","decimals":0,"noValue":"No data","color":{"mode":"fixed","fixedColor":"blue"},"mappings":[{"type":"value","options":{"0":{"text":"None recorded","color":"text"}}}]},"overrides":[]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":28}}
+    },
+    {
+      "id": 20,
+      "type": "stat",
+      "title": "Primary · selected period",
+      "description": "Attempts, including retries. A return may be a cancellation or provider error. Attempts can cross the time range boundary.",
+      "gridPos": {"x":0,"y":19,"w":8,"h":4},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"round(sum(increase(sir_goose_sign_in_redirects_total{job=\"$job\",issuer=\"primary\"}[$__range])))","legendFormat":"Redirects","instant":true,"range":false},
+        {"refId":"B","expr":"round(sum(increase(sir_goose_sign_in_callbacks_total{job=\"$job\",issuer=\"primary\"}[$__range])))","legendFormat":"Returns","instant":true,"range":false},
+        {"refId":"C","expr":"round(sum(increase(sir_goose_sign_in_results_total{job=\"$job\",issuer=\"primary\",result=\"linked\"}[$__range])))","legendFormat":"Saved","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"locale","decimals":0,"noValue":"No data","color":{"mode":"fixed","fixedColor":"blue"}},"overrides":[]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value_and_name","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":29,"titleSize":14}}
+    },
+    {
+      "id": 21,
+      "type": "stat",
+      "title": "Backup · selected period",
+      "description": "Attempts, including retries. A return may be a cancellation or provider error. Attempts can cross the time range boundary.",
+      "gridPos": {"x":8,"y":19,"w":8,"h":4},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"round(sum(increase(sir_goose_sign_in_redirects_total{job=\"$job\",issuer=\"fallback\"}[$__range])))","legendFormat":"Redirects","instant":true,"range":false},
+        {"refId":"B","expr":"round(sum(increase(sir_goose_sign_in_callbacks_total{job=\"$job\",issuer=\"fallback\"}[$__range])))","legendFormat":"Returns","instant":true,"range":false},
+        {"refId":"C","expr":"round(sum(increase(sir_goose_sign_in_results_total{job=\"$job\",issuer=\"fallback\",result=\"linked\"}[$__range])))","legendFormat":"Saved","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"locale","decimals":0,"noValue":"No data","color":{"mode":"fixed","fixedColor":"blue"}},"overrides":[]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value_and_name","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":29,"titleSize":14}}
+    },
+    {
+      "id": 22,
+      "type": "stat",
+      "title": "Link delivery",
+      "description": "Where the bot offered a link. Private replies cover an unsuccessful DM. In DM means the member started there.",
+      "gridPos": {"x":16,"y":19,"w":8,"h":4},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"round(sum by (route) (increase(sir_goose_verification_link_routes_total{job=\"$job\",route=~\"dm|private_reply|direct\"}[$__range])))","legendFormat":"{{route}}","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"locale","decimals":0,"noValue":"No data","color":{"mode":"fixed","fixedColor":"blue"}},"overrides":[{"matcher":{"id":"byName","options":"dm"},"properties":[{"id":"displayName","value":"Sent by DM"}]},{"matcher":{"id":"byName","options":"private_reply"},"properties":[{"id":"displayName","value":"Private reply"}]},{"matcher":{"id":"byName","options":"direct"},"properties":[{"id":"displayName","value":"Started in DM"}]}]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value_and_name","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":29,"titleSize":14}}
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "Service failures · rolling hour",
+      "description": "Token, profile and save failures across apps. Only a rejected token exchange can signal invalid app credentials.",
+      "gridPos": {"x":0,"y":23,"w":12,"h":7},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"round(sum by (result) (increase(sir_goose_sign_in_results_total{job=\"$job\",result=~\"invalid_client|token_failed|graph_failed|save_failed|unexpected|configuration\"}[1h])))","legendFormat":"{{result}}","instant":false,"range":true}
+      ],
+      "fieldConfig": {"defaults":{"unit":"locale","decimals":0,"noValue":"No data","color":{"mode":"palette-classic"},"custom":{"drawStyle":"line","fillOpacity":12,"lineWidth":2,"showPoints":"never","axisSoftMin":0,"spanNulls":false}},"overrides":[{"matcher":{"id":"byName","options":"invalid_client"},"properties":[{"id":"displayName","value":"Credentials"}]},{"matcher":{"id":"byName","options":"token_failed"},"properties":[{"id":"displayName","value":"Token"}]},{"matcher":{"id":"byName","options":"graph_failed"},"properties":[{"id":"displayName","value":"Graph"}]},{"matcher":{"id":"byName","options":"save_failed"},"properties":[{"id":"displayName","value":"Save"}]},{"matcher":{"id":"byName","options":"unexpected"},"properties":[{"id":"displayName","value":"Unexpected"}]},{"matcher":{"id":"byName","options":"configuration"},"properties":[{"id":"displayName","value":"Settings"}]}]},
+      "options": {"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}}
+    },
+    {
+      "id": 24,
+      "type": "timeseries",
+      "title": "Other sign-in outcomes · rolling hour",
+      "description": "Only claimed callbacks count. A student who leaves the Microsoft page without returning has no callback outcome.",
+      "gridPos": {"x":12,"y":23,"w":12,"h":7},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"round(sum by (result) (increase(sir_goose_sign_in_results_total{job=\"$job\",result=~\"cancelled|interrupted|invalid_grant|provider_error|incomplete|stale\"}[1h])))","legendFormat":"{{result}}","instant":false,"range":true}
+      ],
+      "fieldConfig": {"defaults":{"unit":"locale","decimals":0,"noValue":"No data","color":{"mode":"palette-classic"},"custom":{"drawStyle":"line","fillOpacity":12,"lineWidth":2,"showPoints":"never","axisSoftMin":0,"spanNulls":false}},"overrides":[{"matcher":{"id":"byName","options":"cancelled"},"properties":[{"id":"displayName","value":"Cancelled"}]},{"matcher":{"id":"byName","options":"interrupted"},"properties":[{"id":"displayName","value":"Interrupted"}]},{"matcher":{"id":"byName","options":"invalid_grant"},"properties":[{"id":"displayName","value":"Invalid grant"}]},{"matcher":{"id":"byName","options":"provider_error"},"properties":[{"id":"displayName","value":"Provider error"}]},{"matcher":{"id":"byName","options":"incomplete"},"properties":[{"id":"displayName","value":"Incomplete profile"}]},{"matcher":{"id":"byName","options":"stale"},"properties":[{"id":"displayName","value":"Stale"}]}]},
+      "options": {"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}}
+    },
+    {"id":25,"type":"row","title":"Verification roles","gridPos":{"x":0,"y":30,"w":24,"h":1},"collapsed":false,"panels":[]},
+    {
+      "id": 26,
+      "type": "stat",
+      "title": "Role changes",
+      "description": "Successful Discord writes, including changes applied before a later failure. Previews are excluded.",
+      "gridPos": {"x":0,"y":31,"w":6,"h":4},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"round(sum by (action) (increase(sir_goose_role_changes_total{job=\"$job\",action=~\"add|remove\"}[$__range])))","legendFormat":"{{action}}","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"locale","decimals":0,"noValue":"No data","color":{"mode":"fixed","fixedColor":"blue"}},"overrides":[{"matcher":{"id":"byName","options":"add"},"properties":[{"id":"displayName","value":"Added"}]},{"matcher":{"id":"byName","options":"remove"},"properties":[{"id":"displayName","value":"Removed"}]}]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value_and_name","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":29,"titleSize":14}}
+    },
+    {
+      "id": 27,
+      "type": "stat",
+      "title": "Member updates",
+      "description": "One member per server per attempt, including bulk writes. Skipped includes checks in servers the person has left.",
+      "gridPos": {"x":6,"y":31,"w":10,"h":4},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"round(sum by (result) (increase(sir_goose_role_assignments_total{job=\"$job\",result=~\"changed|unchanged|blocked|skipped\"}[$__range])))","legendFormat":"{{result}}","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"locale","decimals":0,"noValue":"No data","color":{"mode":"fixed","fixedColor":"blue"}},"overrides":[{"matcher":{"id":"byName","options":"changed"},"properties":[{"id":"displayName","value":"Changed"}]},{"matcher":{"id":"byName","options":"unchanged"},"properties":[{"id":"displayName","value":"Unchanged"}]},{"matcher":{"id":"byName","options":"blocked"},"properties":[{"id":"displayName","value":"Blocked"}]},{"matcher":{"id":"byName","options":"skipped"},"properties":[{"id":"displayName","value":"Skipped"}]}]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value_and_name","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":29,"titleSize":14}}
+    },
+    {
+      "id": 28,
+      "type": "stat",
+      "title": "Failed updates",
+      "description": "Partial means at least one Discord change succeeded before a write failed. Use the local log and /verifycheck.",
+      "gridPos": {"x":16,"y":31,"w":8,"h":4},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"round(sum by (result) (increase(sir_goose_role_assignments_total{job=\"$job\",result=~\"partial|failed\"}[$__range])))","legendFormat":"{{result}}","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"locale","decimals":0,"noValue":"No data","color":{"mode":"thresholds"},"thresholds":{"mode":"absolute","steps":[{"value":null,"color":"green"},{"value":1,"color":"orange"}]}},"overrides":[{"matcher":{"id":"byName","options":"partial"},"properties":[{"id":"displayName","value":"Partial"}]},{"matcher":{"id":"byName","options":"failed"},"properties":[{"id":"displayName","value":"Failed"}]}]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value_and_name","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":29,"titleSize":14}}
+    },
+    {
+      "id": 29,
+      "type": "stat",
+      "title": "No rule matched",
+      "description": "Successful checks without a matching rule. Roles can still change.",
+      "gridPos": {"x":0,"y":35,"w":6,"h":4},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"round(sum by (source) (increase(sir_goose_role_no_match_total{job=\"$job\",source=~\"bulk|other\"}[$__range])))","legendFormat":"{{source}}","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"locale","decimals":0,"noValue":"No data","color":{"mode":"fixed","fixedColor":"blue"}},"overrides":[{"matcher":{"id":"byName","options":"bulk"},"properties":[{"id":"displayName","value":"Bulk"}]},{"matcher":{"id":"byName","options":"other"},"properties":[{"id":"displayName","value":"Other"}]}]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value_and_name","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":29,"titleSize":14}}
+    },
+    {
+      "id": 30,
+      "type": "stat",
+      "title": "Checks after linking",
+      "description": "Once per sign-in across servers. A saved profile survives role errors.",
+      "gridPos": {"x":6,"y":35,"w":10,"h":4},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"round(sum by (result) (increase(sir_goose_post_link_checks_total{job=\"$job\",result=~\"complete|failures|interrupted\"}[$__range])))","legendFormat":"{{result}}","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"locale","decimals":0,"noValue":"No data","color":{"mode":"fixed","fixedColor":"blue"}},"overrides":[{"matcher":{"id":"byName","options":"complete"},"properties":[{"id":"displayName","value":"Complete"}]},{"matcher":{"id":"byName","options":"failures"},"properties":[{"id":"displayName","value":"With failures"}]},{"matcher":{"id":"byName","options":"interrupted"},"properties":[{"id":"displayName","value":"Interrupted"}]}]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value_and_name","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":29,"titleSize":14}}
+    },
+    {
+      "id": 31,
+      "type": "stat",
+      "title": "Bulk jobs in progress",
+      "gridPos": {"x":16,"y":35,"w":8,"h":4},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"max by (action) (sir_goose_bulk_in_progress{job=\"$job\"})","legendFormat":"{{action}}","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"locale","decimals":0,"noValue":"No data","color":{"mode":"fixed","fixedColor":"blue"}},"overrides":[{"matcher":{"id":"byName","options":"sync"},"properties":[{"id":"displayName","value":"Sync"}]},{"matcher":{"id":"byName","options":"preview"},"properties":[{"id":"displayName","value":"Preview"}]},{"matcher":{"id":"byName","options":"retry"},"properties":[{"id":"displayName","value":"Retry"}]}]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value_and_name","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":29,"titleSize":14}}
+    },
+    {
+      "id": 32,
+      "type": "stat",
+      "title": "Bulk jobs · selected period",
+      "description": "Includes read-only previews. Each retry counts separately.",
+      "gridPos": {"x":0,"y":39,"w":16,"h":4},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"round(sum by (result) (increase(sir_goose_bulk_runs_total{job=\"$job\",result=~\"complete|with_failures|cancelled|settings-changed|interrupted\"}[$__range])))","legendFormat":"{{result}}","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"locale","decimals":0,"noValue":"No data","color":{"mode":"fixed","fixedColor":"blue"}},"overrides":[{"matcher":{"id":"byName","options":"complete"},"properties":[{"id":"displayName","value":"Complete"}]},{"matcher":{"id":"byName","options":"with_failures"},"properties":[{"id":"displayName","value":"With failures"}]},{"matcher":{"id":"byName","options":"cancelled"},"properties":[{"id":"displayName","value":"Cancelled"}]},{"matcher":{"id":"byName","options":"settings-changed"},"properties":[{"id":"displayName","value":"Rules changed"}]},{"matcher":{"id":"byName","options":"interrupted"},"properties":[{"id":"displayName","value":"Interrupted"}]}]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value_and_name","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":29,"titleSize":14}}
+    },
+    {
+      "id": 33,
+      "type": "stat",
+      "title": "Latest bulk duration",
+      "description": "Last run of each kind since the process started.",
+      "gridPos": {"x":16,"y":39,"w":8,"h":4},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"max by (action) (sir_goose_bulk_last_duration_seconds{job=\"$job\"})","legendFormat":"{{action}}","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"s","decimals":1,"noValue":"No data","color":{"mode":"fixed","fixedColor":"blue"}},"overrides":[{"matcher":{"id":"byName","options":"sync"},"properties":[{"id":"displayName","value":"Sync"}]},{"matcher":{"id":"byName","options":"preview"},"properties":[{"id":"displayName","value":"Preview"}]},{"matcher":{"id":"byName","options":"retry"},"properties":[{"id":"displayName","value":"Retry"}]}]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value_and_name","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":29,"titleSize":14}}
+    },
+    {"id":34,"type":"row","title":"Operations","gridPos":{"x":0,"y":43,"w":24,"h":1},"collapsed":false,"panels":[]},
+    {
+      "id": 35,
+      "type": "stat",
+      "title": "Log file",
+      "description": "If writing fails, repair the mount and restart the bot.",
+      "gridPos": {"x":0,"y":44,"w":4,"h":4},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"max(sir_goose_log_file_available{job=\"$job\"})","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"locale","decimals":0,"noValue":"No data","color":{"mode":"fixed","fixedColor":"blue"},"mappings":[{"type":"value","options":{"0":{"text":"Using stderr","color":"red"},"1":{"text":"Writing","color":"green"}}}]},"overrides":[]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":28}}
+    },
+    {
+      "id": 36,
+      "type": "stat",
+      "title": "Free log space",
+      "gridPos": {"x":4,"y":44,"w":5,"h":4},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"max(sir_goose_log_filesystem_available_bytes{job=\"$job\"})","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"bytes","decimals":1,"noValue":"No data","color":{"mode":"thresholds"},"thresholds":{"mode":"absolute","steps":[{"value":null,"color":"red"},{"value":1073741824,"color":"green"}]}},"overrides":[]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":28}}
+    },
+    {
+      "id": 37,
+      "type": "stat",
+      "title": "Command errors",
+      "description": "Unexpected command failures at dispatch. Normal permission denials are excluded.",
+      "gridPos": {"x":9,"y":44,"w":7,"h":4},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"round(sum by (kind) (increase(sir_goose_command_errors_total{job=\"$job\",kind=~\"slash|menu|message\"}[$__range])))","legendFormat":"{{kind}}","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"locale","decimals":0,"noValue":"No data","color":{"mode":"thresholds"},"thresholds":{"mode":"absolute","steps":[{"value":null,"color":"green"},{"value":1,"color":"orange"}]}},"overrides":[{"matcher":{"id":"byName","options":"slash"},"properties":[{"id":"displayName","value":"Slash"}]},{"matcher":{"id":"byName","options":"menu"},"properties":[{"id":"displayName","value":"Menu"}]},{"matcher":{"id":"byName","options":"message"},"properties":[{"id":"displayName","value":"Text"}]}]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value_and_name","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":29,"titleSize":14}}
+    },
+    {
+      "id": 38,
+      "type": "stat",
+      "title": "Request errors",
+      "gridPos": {"x":16,"y":44,"w":8,"h":4},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"round(sum by (event) (increase(sir_goose_verification_entry_total{job=\"$job\",event=~\"request_failed|start_failed|claim_failed\"}[$__range])))","legendFormat":"{{event}}","instant":true,"range":false}
+      ],
+      "fieldConfig": {"defaults":{"unit":"locale","decimals":0,"noValue":"No data","color":{"mode":"thresholds"},"thresholds":{"mode":"absolute","steps":[{"value":null,"color":"green"},{"value":1,"color":"orange"}]}},"overrides":[{"matcher":{"id":"byName","options":"request_failed"},"properties":[{"id":"displayName","value":"Link request"}]},{"matcher":{"id":"byName","options":"start_failed"},"properties":[{"id":"displayName","value":"Start"}]},{"matcher":{"id":"byName","options":"claim_failed"},"properties":[{"id":"displayName","value":"Callback"}]}]},
+      "options": {"reduceOptions":{"values":false,"calcs":["lastNotNull"],"fields":""},"orientation":"vertical","textMode":"value_and_name","graphMode":"none","colorMode":"value","justifyMode":"center","wideLayout":false,"text":{"valueSize":29,"titleSize":14}}
+    },
+    {
+      "id": 39,
+      "type": "timeseries",
+      "title": "Discord latency",
+      "description": "Average gateway ping. Missing when Discord has no reading.",
+      "gridPos": {"x":0,"y":48,"w":12,"h":7},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"max(sir_goose_discord_ping_seconds{job=\"$job\"}) * 1000","legendFormat":"Gateway","instant":false,"range":true}
+      ],
+      "fieldConfig": {"defaults":{"unit":"ms","decimals":0,"noValue":"No data","color":{"mode":"palette-classic"},"custom":{"drawStyle":"line","fillOpacity":12,"lineWidth":2,"showPoints":"never","axisSoftMin":0,"spanNulls":false}},"overrides":[]},
+      "options": {"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}}
+    },
+    {
+      "id": 40,
+      "type": "timeseries",
+      "title": "Bot memory",
+      "description": "Process memory, excluding the host and tunnel.",
+      "gridPos": {"x":12,"y":48,"w":12,"h":7},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "targets": [
+        {"refId":"A","expr":"max(sir_goose_process_resident_memory_bytes{job=\"$job\"})","legendFormat":"Resident memory","instant":false,"range":true}
+      ],
+      "fieldConfig": {"defaults":{"unit":"bytes","decimals":1,"noValue":"No data","color":{"mode":"palette-classic"},"custom":{"drawStyle":"line","fillOpacity":12,"lineWidth":2,"showPoints":"never","axisSoftMin":0,"spanNulls":false}},"overrides":[]},
+      "options": {"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}}
+    }
+  ]
+}

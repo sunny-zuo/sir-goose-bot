@@ -110,10 +110,10 @@ export class AdminConfig extends ChatCommand {
                     break;
                 default:
                     await interaction.editReply({ content: 'Unknown subcommand.' });
-                    logger.warn(`Unknown subcommand ${subcommand} for adminconfig command`);
+                    logger.warn('Unknown adminconfig subcommand');
             }
         } catch (error) {
-            logger.error(error, `Error executing adminconfig ${subcommand} command`);
+            logger.error({ err: error }, 'Admin settings command failed');
             const errorMessage = error instanceof Error ? error.message : 'An unexpected error occurred.';
 
             await interaction.followUp({
@@ -178,16 +178,7 @@ export class AdminConfig extends ChatCommand {
         const isUpdate = prevValue !== undefined;
 
         await AdminConfigCache.setConfig(key, value, comment ?? prevComment);
-        logger.info({
-            configUpdate: {
-                message: `Admin config ${isUpdate ? 'updated' : 'created'}: ${key} = ${value} ${comment ? `(${comment})` : ''}`,
-                key,
-                value,
-                comment,
-                prevValue,
-            },
-            user: interaction.user.id,
-        });
+        if (key === VERIFICATION_APP_KEY) logger.info({ mode: value }, 'Microsoft sign-in mode changed');
 
         const embed = new EmbedBuilder()
             .setTitle(`Configuration ${isUpdate ? 'Updated' : 'Created'}`)
@@ -227,14 +218,7 @@ export class AdminConfig extends ChatCommand {
         }
 
         await AdminConfigCache.deleteConfig(key);
-        logger.info({
-            configUpdate: {
-                message: `Admin config deleted: ${key} (old value: ${existingValue})`,
-                key,
-                prevValue: existingValue,
-            },
-            user: interaction.user.id,
-        });
+        if (key === VERIFICATION_APP_KEY) logger.info({ mode: DEFAULT_VERIFICATION_MODE }, 'Microsoft sign-in mode reset');
 
         const embed = new EmbedBuilder()
             .setTitle('Configuration Deleted')

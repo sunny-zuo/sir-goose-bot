@@ -12,7 +12,6 @@ import { MessageCreateEventHandler } from './messageCreateEventHandler';
 import { MessageDeleteBulkEventHandler } from './messageDeleteBulkEventHandler';
 import { MessageDeleteEventHandler } from './messageDeleteEventHandler';
 import { ReadyEventHandler } from './readyEventHandler';
-import { SelectMenuInteractionCreateEventHandler } from './selectMenuInteractionCreateEventHandler';
 import { RoleCreateEventHandler } from './roleCreateEventHandler';
 import { RoleDeleteEventHandler } from './roleDeleteEventHandler';
 import { RoleUpdateEventHandler } from './roleUpdateEventHandler';
@@ -20,7 +19,7 @@ import { ModalSubmitInteractionCreateEventHandler } from './modalSubmitInteracti
 
 type EventHandler<Name extends keyof ClientEvents> = {
     readonly eventName: Name;
-    execute: (...args: ClientEvents[Name]) => Promise<void>;
+    execute: (...args: ClientEvents[Name]) => Promise<void> | void;
 };
 
 export function registerEvents(client: Client): void {
@@ -28,17 +27,16 @@ export function registerEvents(client: Client): void {
         try {
             const handler = new Handler(client);
             const { eventName } = handler;
-            logger.info({ event: { name: eventName } }, `Registering event: ${eventName}`);
 
             client.on(eventName, async (...args) => {
                 try {
                     await handler.execute(...args);
                 } catch (error) {
-                    logger.error(error, `Error from event handler for event "${eventName}"`);
+                    logger.error({ err: error, event: eventName }, 'Discord event failed');
                 }
             });
         } catch (error) {
-            logger.error(error, `Could not register ${Handler.name}`);
+            logger.error({ err: error, handler: Handler.name }, 'Could not register event handler');
         }
     }
 
@@ -53,7 +51,6 @@ export function registerEvents(client: Client): void {
     register(MessageDeleteBulkEventHandler);
     register(MessageDeleteEventHandler);
     register(ReadyEventHandler);
-    register(SelectMenuInteractionCreateEventHandler);
     register(RoleCreateEventHandler);
     register(RoleDeleteEventHandler);
     register(RoleUpdateEventHandler);

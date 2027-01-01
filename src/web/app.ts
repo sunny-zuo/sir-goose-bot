@@ -1,9 +1,10 @@
+import { timingSafeEqual } from 'node:crypto';
 import { once } from 'node:events';
 import type { ListenOptions } from 'node:net';
-import { register } from '@prometheus-io/client';
 import express from 'express';
-import path from 'path';
-import pinoHttp from 'pino-http';
+import path from 'node:path';
+import { registry } from '#src/observability/metrics';
+import { readiness, renderMetrics } from '#src/observability/runtime';
 import { logger } from '#util/logger';
 import type Client from '#src/Client';
 import indexRouter from './routes/index';
@@ -17,21 +18,37 @@ declare module 'express-serve-static-core' {
 export async function startWebApp(client: Client, options: ListenOptions) {
     const app = express();
 
-    // Paths, query strings and headers can all carry verification credentials.
-    app.use(
-        pinoHttp({
-            logger,
-            serializers: {
-                req: (req) => ({ method: req.method }),
-                res: (res) => ({ statusCode: res.statusCode }),
-            },
-        })
-    );
-
+    // Paths, query strings and headers can all carry credentials. Log outcomes
+    // in their handlers instead of recording inbound requests.
     app.use((req, res, next) => {
         req.client = client;
         res.set('Referrer-Policy', 'no-referrer');
         next();
+    });
+
+    app.get('/health', (_req, res) => {
+        res.set('Cache-Control', 'no-store');
+        const { discord, mongo } = readiness(client);
+        if (!discord || !mongo) return res.status(503).end();
+        res.type('text/plain').end('ok');
+    });
+
+    const token = process.env.METRICS_BEARER_TOKEN?.trim();
+    const expected = token && Buffer.from('Bearer ' + token);
+    app.get('/metrics', async (req, res) => {
+        res.set('Cache-Control', 'no-store');
+        if (!expected) return res.status(404).end();
+        const auth = Buffer.from(req.headers.authorization ?? '');
+        if (auth.length !== expected.length || !timingSafeEqual(auth, expected)) {
+            return res.set('WWW-Authenticate', 'Bearer').status(401).end();
+        }
+        try {
+            const body = await renderMetrics(client);
+            res.set('Content-Type', registry.contentType).end(body);
+        } catch {
+            logger.warn('Could not collect bot metrics');
+            res.status(503).end();
+        }
     });
 
     const web = path.join(process.cwd(), 'src', 'web');
@@ -46,19 +63,6 @@ export async function startWebApp(client: Client, options: ListenOptions) {
 
     const server = app.listen(options);
     await once(server, 'listening');
-    logger.info({ address: server.address() }, 'Verification server is listening');
+    logger.info({ metrics: Boolean(token) }, 'Verification server is listening');
     return server;
-}
-
-// Metrics are optional. Bind them only after verification has its port.
-export function startMetricsServer(): void {
-    const metrics = express();
-    metrics.get('/metrics', async (_req, res) => {
-        res.set('Content-Type', register.contentType);
-        res.end(await register.metrics());
-    });
-    metrics.listen(8080, (error) => {
-        if (error) return logger.error(error, 'Could not start the metrics server');
-        logger.info('Prometheus metrics server listening on port 8080');
-    });
 }

@@ -70,7 +70,7 @@ export class Deploy extends ChatCommand {
                 const application = await client.application!.fetch();
                 await application.commands.set(commandData);
 
-                logger.info(`Loaded application commands globally`);
+                logger.info('Loaded application commands globally');
                 await interaction.editReply('Application commands have been loaded globally!');
                 break;
             }
@@ -83,7 +83,7 @@ export class Deploy extends ChatCommand {
                     ];
                     await interaction.guild.commands.set(commandData);
 
-                    logger.info(`Loaded application commands in guild ${interaction.guild.name}`);
+                    logger.info({ server: interaction.guild.name }, 'Loaded application commands');
                     await interaction.editReply('Application commands have been loaded in this guild!');
                 } else {
                     await interaction.editReply("Can't deploy guild commands in DMs! Did you mean to deploy commands globally?");

@@ -127,7 +127,7 @@ export class VerifyOverride extends ChatCommand {
                 break;
             }
             default:
-                logger.error(args.data, 'Invalid subcommand provided for verifyoverride');
+                logger.error('Invalid subcommand provided for verifyoverride');
         }
     }
 }

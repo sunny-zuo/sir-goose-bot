@@ -22,7 +22,9 @@ export class Modlog {
             channel.permissionsFor(guild.members.me).has([PermissionsBitField.Flags.SendMessages, PermissionsBitField.Flags.EmbedLinks])
         ) {
             const embed = this.getUserEmbed(user, message, color);
-            const sentMessage = await channel.send({ embeds: [embed] }).catch((e) => logger.error(e, e.message));
+            const sentMessage = await channel
+                .send({ embeds: [embed] })
+                .catch((e) => logger.error({ err: e }, 'Could not send moderation log'));
             return sentMessage;
         }
     }
@@ -42,7 +44,9 @@ export class Modlog {
             channel.permissionsFor(guild.members.me).has([PermissionsBitField.Flags.SendMessages, PermissionsBitField.Flags.EmbedLinks])
         ) {
             const embed = new EmbedBuilder().setTitle(title).setColor(color).setDescription(message).setTimestamp();
-            const sentMessage = await channel.send({ embeds: [embed] }).catch((e) => logger.error(e, e.message));
+            const sentMessage = await channel
+                .send({ embeds: [embed] })
+                .catch((e) => logger.error({ err: e }, 'Could not send moderation log'));
             return sentMessage;
         }
     }
@@ -53,7 +57,7 @@ export class Modlog {
         const channel = await this.fetchModlogChannel(guild);
 
         if (channel) {
-            const sentMessage = await channel.send(message).catch((e) => logger.error(e, e.message));
+            const sentMessage = await channel.send(message).catch((e) => logger.error({ err: e }, 'Could not send moderation log'));
             return sentMessage;
         }
     }
@@ -80,7 +84,7 @@ export class Modlog {
                     return null;
                 }
             } catch (e) {
-                logger.warn({ modlog: 'channelFetch' }, e);
+                logger.warn({ err: e }, 'Could not load the moderation log channel');
                 return null;
             }
         } else {

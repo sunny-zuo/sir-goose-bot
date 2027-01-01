@@ -100,12 +100,6 @@ export class Pin extends ChatCommand {
 
         const pinResult = await attemptPin(pinMessage, `Pinned by ${this.getUser(interaction).tag} (${this.getUser(interaction).id})`);
 
-        logger.info({
-            pin: { messageId: pinMessageId, source: 'message' },
-            guild: { id: interaction.guild?.id ?? 'none' },
-            user: { id: this.getUser(interaction).id },
-        });
-
         if (pinResult.success) {
             if (!this.isMessage(interaction)) {
                 await interaction.reply({
@@ -137,7 +131,7 @@ export class Pin extends ChatCommand {
                     errorDescription = 'System messages (messages sent by Discord) cannot be pinned.';
                     break;
                 default:
-                    logger.error(pinResult.error);
+                    logger.error({ err: pinResult.error }, 'Could not pin message');
                     errorDescription = 'We ran into an unknown error trying to pin this message.';
             }
 

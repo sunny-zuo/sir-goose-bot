@@ -18,15 +18,6 @@ export class ButtonInteractionCreateEventHandler {
     async execute(interaction: Interaction): Promise<void> {
         if (!interaction.isButton()) return;
 
-        logger.info(
-            {
-                button: { customId: interaction.customId },
-                guild: { id: interaction.guild?.id ?? 'none' },
-                user: { id: interaction.user.id },
-            },
-            `Processing button interaction ${interaction.customId}`
-        );
-
         const [interactionName, args] = interaction.customId.split('|');
 
         const handler = this.buttonInteractionHandlers.get(interactionName);
@@ -35,7 +26,7 @@ export class ButtonInteractionCreateEventHandler {
             const userLimit = handler.cooldown.checkLimit(interaction.user.id);
             if (!userLimit.blocked) {
                 handler.execute(interaction, args).catch((e) => {
-                    logger.error(e, e.message);
+                    logger.error({ err: e, server: interaction.guild?.name }, 'Button interaction failed');
                 });
             } else {
                 const embed = new EmbedBuilder()
@@ -48,15 +39,6 @@ export class ButtonInteractionCreateEventHandler {
                     .setTimestamp();
 
                 await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
-
-                logger.info(
-                    {
-                        ratelimit: { type: 'button', name: handler.customId },
-                        guild: { id: interaction.guild?.id ?? 'none' },
-                        user: { id: interaction.user.id },
-                    },
-                    'User was ratelimited on a button interaction'
-                );
             }
         }
     }

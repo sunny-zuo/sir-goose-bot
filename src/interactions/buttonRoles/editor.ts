@@ -39,7 +39,7 @@ export async function openEditor(interaction: RepliableInteraction, input: Draft
             await interaction.editReply('Run `/buttonrole create` and choose between 1 and 25 different roles.');
         }
     } catch (error) {
-        logger.error({ error: error.name, code: error.code, guildId: interaction.guildId }, 'Could not edit role buttons');
+        logger.error({ err: error, server: interaction.guild?.name }, 'Could not edit role buttons');
         await interaction
             .editReply({
                 ...closed('I couldn’t finish editing. Check the post and my channel permissions before trying again.'),

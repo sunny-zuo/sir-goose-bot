@@ -13,7 +13,6 @@ import BanModel from '#models/ban.model';
 import UserModel from '#models/user.model';
 import { Modlog } from '#util/modlog';
 import { chunk } from '#util/array';
-import { logger } from '#util/logger';
 
 export class Ban extends ChatCommand {
     private static readonly options: ApplicationCommandOption[] = [
@@ -207,11 +206,5 @@ export class Ban extends ChatCommand {
         for (const embeds of chunk(modlogEmbeds, 10)) {
             await Modlog.logMessage(interaction.guild, { embeds });
         }
-
-        logger.info({
-            moderation: { action: 'ban', userId: providedUserId },
-            guild: { id: guild.id },
-            user: { id: this.getUser(interaction).id },
-        });
     }
 }

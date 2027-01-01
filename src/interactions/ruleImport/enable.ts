@@ -54,7 +54,7 @@ export async function offerEnable(
         enabled = true;
         await offerBulkSync(choice, { title: 'Verification enabled', released });
     } catch (error) {
-        logger.error({ guildId: choice.guild.id, error: error?.name }, 'Could not finish verification setup');
+        logger.error({ server: choice.guild.name, err: error }, 'Could not finish verification setup');
         const detail = enabled
             ? 'Verification is on. Check roles with `/verifycheck` before retrying a sync.'
             : 'I couldn’t confirm whether verification is on. Check `/config` → **Verification**.';

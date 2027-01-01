@@ -1,3 +1,4 @@
+import { recordDelivery, recordEntry } from '#src/observability/metrics';
 import { issueVerificationLink } from '#services/verificationLinks';
 import {
     ButtonInteraction,
@@ -59,8 +60,9 @@ export async function sendVerificationReplies(
         if (command === 'reverify') await sendVerificationLink(interaction, true);
         else await syncOrRequestLink(client, interaction);
     } catch (error) {
+        recordEntry('request_failed');
         // Discord errors can include the original request body and its private URL.
-        logger.error({ error: error instanceof Error ? error.name : 'Unknown error' }, 'Could not complete verification request');
+        logger.error({ server: interaction.guild?.name, err: error }, 'Could not complete verification request');
         const embed = new EmbedBuilder()
             .setTitle('Verification temporarily unavailable')
             .setDescription(`Please try \`/${command}\` again in a few minutes.`)
@@ -116,7 +118,7 @@ async function syncOrRequestLink(client: Client, interaction: VerificationIntera
             if (summary.failed || summary.blocked) embed.setColor('Orange');
             embed.setDescription(memberSyncSummary(summary));
         } catch (error) {
-            logger.error(error, 'Could not sync verification roles from a direct message');
+            logger.error({ err: error }, 'Could not sync verification roles from a direct message');
             embed.setColor('Orange').setDescription('I couldn’t check your roles. Try `/verify` again in a few minutes.');
         }
     }
@@ -136,13 +138,18 @@ const deliveries = new Map<string, { reply: ReturnType<typeof deliverLink>; pend
 async function deliverLink(interaction: VerificationInteraction, isReverify: boolean) {
     const url = await issueVerificationLink(interaction.user.id, interaction.guild?.id);
     const reply = verificationResponse(url, isReverify);
-    if (!interaction.guild) return reply;
+    if (!interaction.guild) {
+        recordDelivery('direct');
+        return reply;
+    }
 
     try {
         await interaction.user.send(reply);
     } catch {
+        recordDelivery('private_reply');
         return reply;
     }
+    recordDelivery('dm');
 
     const embed = new EmbedBuilder()
         .setTitle('Verification link sent')
@@ -170,7 +177,7 @@ async function sendVerificationLink(interaction: VerificationInteraction, isReve
 
     if (guild) {
         await Modlog.logUserAction(guild, user, `${user} requested a verification link.`, 'Blue').catch((error) =>
-            logger.warn(error, 'Could not log verification request')
+            logger.warn({ err: error }, 'Could not log verification request')
         );
     }
 }

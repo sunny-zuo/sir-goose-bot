@@ -57,7 +57,7 @@ export async function offerBulkSync(interaction: ChatInputCommandInteraction | B
         if (!choice || !action) {
             const showReceipt = prompt.kind === 'offer' || (prompt.kind === 'preview' && receipt && choice);
             await closePrompt(prompt, choice, showReceipt ? dismissed : undefined).catch((err) =>
-                logger.warn({ err, guildId: guild.id }, 'Could not close bulk sync controls')
+                logger.warn({ err, server: guild.name }, 'Could not close bulk sync controls')
             );
             return;
         }
@@ -124,7 +124,7 @@ export async function offerBulkSync(interaction: ChatInputCommandInteraction | B
             const kept = action.cleanup.length ? [] : cleanup;
             const update = { embeds: [finalSummary(summary, action, kept)] };
             await (receipt ? interaction.editReply(update) : original.edit(update)).catch((err) =>
-                logger.warn({ err, guildId: guild.id }, 'Could not refresh bulk update totals')
+                logger.warn({ err, server: guild.name }, 'Could not refresh bulk update totals')
             );
         }
 
@@ -137,7 +137,7 @@ export async function offerBulkSync(interaction: ChatInputCommandInteraction | B
                 message = await choice.followUp({ flags: MessageFlags.Ephemeral, ...details });
             }
         } catch (error) {
-            logger.warn({ err: error, guildId: guild.id }, 'Could not deliver private verification details');
+            logger.warn({ err: error, server: guild.name }, 'Could not deliver private verification details');
             return;
         }
         if (!message || !details?.components.length) return;
@@ -160,7 +160,7 @@ async function runAction(
     }
 
     const checked = await Promise.all([GuildConfigCache.fetchConfig(guild.id, true), guild.roles.fetch()]).catch((err) =>
-        logger.warn({ err, guildId: guild.id }, 'Could not check settings before bulk sync')
+        logger.warn({ err, server: guild.name }, 'Could not check settings before bulk sync')
     );
     if (!checked) {
         await choice.editReply({
@@ -204,7 +204,7 @@ async function runAction(
         // Ephemeral messages require interaction edits. Public progress can outlive the interaction.
         // Losing either message must not interrupt an approved cleanup.
         await (isPublic ? message.edit(payload) : choice.editReply(payload)).catch((err) =>
-            logger.warn({ err, guildId: guild.id }, 'Could not display bulk verification progress')
+            logger.warn({ err, server: guild.name }, 'Could not display bulk verification progress')
         );
     };
     try {

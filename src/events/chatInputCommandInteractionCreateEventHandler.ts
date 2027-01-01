@@ -1,3 +1,4 @@
+import { runCommand } from './runCommand';
 import { MessageFlags, EmbedBuilder, Interaction, PermissionsBitField } from 'discord.js';
 import Client from '#src/Client';
 import { logger } from '#util/logger';
@@ -15,13 +16,7 @@ export class ChatInputCommandInteractionCreateEventHandler {
     async execute(interaction: Interaction): Promise<void> {
         if (!interaction.isChatInputCommand()) return;
 
-        const logInfo = {
-            command: { name: interaction.commandName, source: 'slash' },
-            guild: { id: interaction.guild?.id ?? 'none' },
-            user: { id: interaction.user.id },
-        };
-
-        logger.info(logInfo, 'Received chat input command interaction');
+        const logInfo = { command: interaction.commandName, server: interaction.guild?.name };
 
         const client = this.client;
         const command = client.chatCommands.get(interaction.commandName);
@@ -40,15 +35,6 @@ export class ChatInputCommandInteractionCreateEventHandler {
             return logger.warn(logInfo, 'Received interaction for command in unavailable guild');
         }
         if (command.isRateLimited(interaction.user.id)) {
-            logger.info(
-                {
-                    ratelimit: { type: 'command', name: command.name },
-                    guild: { id: interaction.guild?.id ?? 'none' },
-                    user: { id: interaction.user.id },
-                },
-                'User was ratelimited on a command interaction'
-            );
-
             await interaction.reply({
                 embeds: [
                     new EmbedBuilder()
@@ -85,18 +71,12 @@ export class ChatInputCommandInteractionCreateEventHandler {
                         content:
                             'I tried to respond to your command, but I do not have permission to view the channel, send messages and/or embed links in the channel the command was triggered in.',
                     })
-                    .catch((e) => logger.warn({ ...logInfo, error: e }, 'Failed to send DM to user about missing permissions'));
-            } else {
-                logger.debug(logInfo, 'Exiting command execution due to failed permission check');
+                    .catch((err) => logger.warn({ ...logInfo, err }, 'Could not explain missing permissions by DM'));
             }
 
             return;
         }
 
-        logger.info(logInfo, `Executing command interaction ${interaction.commandName}`);
-
-        command.execute(interaction, args).catch((error) => {
-            logger.error(error, error.message);
-        });
+        await runCommand('slash', command.name, interaction.guild?.name, () => command.execute(interaction, args));
     }
 }
