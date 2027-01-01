@@ -27,13 +27,13 @@ it('lists every old role before cleanup or a retry, even with long examples and 
         userId,
         add: ids.slice(0, 45),
         remove: ids.slice(45, 90),
-        cleanup: ids.slice(90),
         nicknameChanged: true,
     }));
     const run: BulkResult = {
         total: 10,
         processed: 10,
         changed: 5,
+        cleanupMembers: 5,
         unchanged: 0,
         skipped: 0,
         blocked: 0,
@@ -43,9 +43,13 @@ it('lists every old role before cleanup or a retry, even with long examples and 
             userId,
             problem: { success: false, error: 'unmanageable-roles', missing: current, restricted: ids.slice(45, 90) },
         })),
-        impact: { members: 4, additions: 135, removals: 135, nicknames: 3, cleanupMembers: 5, cleanupRemovals: 200, examples },
+        impact: { members: 4, additions: 135, removals: 135, nicknames: 3, cleanupExamples: ['1', '2', '3'], examples },
     };
-    const preview = previewSummary(run, cleanup).toJSON();
+    const summary = previewSummary(run, cleanup);
+    const preview = summary.embed.toJSON();
+    expect(summary.components[0].toJSON().components[1]).toMatchObject({ label: 'Update & remove old roles' });
+    expect(prompt.embed.toJSON().description).toContain('40 roles');
+    expect(prompt.components[0].toJSON().components).not.toContainEqual(expect.objectContaining({ custom_id: 'cleanup' }));
     expect(preview.description).toContain('135 role additions · 135 role removals · 3 nickname updates');
     expect(preview.description).toContain('I couldn’t check 5 members');
     expect(preview.description).toContain('and 42 more');
@@ -53,7 +57,7 @@ it('lists every old role before cleanup or a retry, even with long examples and 
     const retry = privateFailures(run, cleanup);
     expect(prompt.cleanup).toEqual(cleanup);
     expect(retry.components[0].toJSON().components[0]).toMatchObject({ custom_id: 'retry' });
-    for (const embed of [prompt.embed.toJSON(), preview, retry.embeds[0].toJSON()]) {
+    for (const embed of [preview, retry.embeds[0].toJSON()]) {
         expect(embed.description!.length).toBeLessThanOrEqual(4096);
         for (const { id } of cleanup) expect(embed.description).toContain(`<@&${id}>`);
     }
@@ -66,5 +70,29 @@ it('withholds cleanup if even one old role would be hidden or unmanageable', () 
     roles.set(cleanup[0].id, { ...cleanup[0], editable: false } as Role);
     const prompt = syncPrompt(config, roles, { title: 'Rules saved', released: cleanup });
     expect(prompt.cleanup).toEqual([]);
-    expect(prompt.embed.toJSON().description).toContain('Members keep these roles');
+    expect(prompt.embed.toJSON().description).toContain('Members keep <@&');
+});
+
+it('does not report an empty preview when the only member could not be checked', () => {
+    const preview = previewSummary(
+        {
+            total: 1,
+            processed: 1,
+            changed: 0,
+            unchanged: 0,
+            skipped: 0,
+            blocked: 0,
+            cleanupMembers: 0,
+            failedIds: ['1'],
+            failures: [{ userId: '1', problem: { success: false, error: 'lookup-failed' } }],
+            outcome: 'complete',
+            impact: { members: 0, additions: 0, removals: 0, nicknames: 0, cleanupExamples: [], examples: [] },
+        },
+        [cleanup[0]]
+    );
+    const description = preview.embed.toJSON().description;
+    expect(description).toContain('I couldn’t check 1 member');
+    expect(description).not.toContain('up to date');
+    expect(description).toContain(`<@&${cleanup[0].id}>`);
+    expect(preview.components[0].toJSON().components[1]).toMatchObject({ label: 'Update & remove old role' });
 });

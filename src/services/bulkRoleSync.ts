@@ -17,15 +17,15 @@ type Impact = {
     additions: number;
     removals: number;
     nicknames: number;
-    cleanupMembers: number;
-    cleanupRemovals: number;
-    examples: { userId: string; add: readonly string[]; remove: readonly string[]; cleanup: readonly string[]; nicknameChanged: boolean }[];
+    cleanupExamples: string[];
+    examples: { userId: string; add: readonly string[]; remove: readonly string[]; nicknameChanged: boolean }[];
 };
 
 export type BulkProgress = {
     total: number;
     processed: number;
     changed: number;
+    cleanupMembers: number;
     unchanged: number;
     skipped: number;
     blocked: number;
@@ -38,17 +38,23 @@ export type BulkResult = BulkProgress & { outcome: 'complete' | 'cancelled' | 's
 
 // Cleanup extends the managed set without changing which roles a rule grants.
 // Split out those removals so one read-only scan can show both choices.
-function recordImpact(impact: Impact, userId: string, plan: RoleUpdate, retired: ReadonlySet<string>) {
+function recordChange(progress: BulkProgress, userId: string, plan: RoleUpdate, retired: ReadonlySet<string>) {
+    const { impact } = progress;
+    if (plan.remove.some((id) => retired.has(id))) {
+        progress.cleanupMembers++;
+        if (impact && impact.cleanupExamples.length < 3) impact.cleanupExamples.push(userId);
+    }
+    if (!impact) return;
+
     const { add, nicknameChanged } = plan;
-    const cleanup = plan.remove.filter((id) => retired.has(id));
     const remove = plan.remove.filter((id) => !retired.has(id));
-    if (add.length || remove.length || nicknameChanged) impact.members++;
+    if (!add.length && !remove.length && !nicknameChanged) return;
+
+    impact.members++;
     impact.additions += add.length;
     impact.removals += remove.length;
     if (nicknameChanged) impact.nicknames++;
-    if (cleanup.length) impact.cleanupMembers++;
-    impact.cleanupRemovals += cleanup.length;
-    if (impact.examples.length < 3) impact.examples.push({ userId, add, remove, cleanup, nicknameChanged });
+    if (impact.examples.length < 3) impact.examples.push({ userId, add, remove, nicknameChanged });
 }
 
 // Discord limits full Gateway member requests to one per server every 30 seconds.
@@ -79,14 +85,13 @@ export async function runBulkSync(
         total: 0,
         processed: 0,
         changed: 0,
+        cleanupMembers: 0,
         unchanged: 0,
         skipped: 0,
         blocked: 0,
         failedIds: [],
         failures: [],
-        impact: preview
-            ? { members: 0, additions: 0, removals: 0, nicknames: 0, cleanupMembers: 0, cleanupRemovals: 0, examples: [] }
-            : undefined,
+        impact: preview ? { members: 0, additions: 0, removals: 0, nicknames: 0, examples: [], cleanupExamples: [] } : undefined,
     };
     const retired = new Set(action.cleanup.map(({ id }) => id));
     const request: BulkRequest = { kind: 'bulk', revision: action.revision, cleanup: action.cleanup, refresh: action.kind === 'retry' };
@@ -109,7 +114,7 @@ export async function runBulkSync(
                 if (!result.success && progress.failures.length < 3) progress.failures.push({ userId, problem: result });
             } else {
                 progress[status]++;
-                if (progress.impact && status === 'changed' && result.success) recordImpact(progress.impact, userId, result.value, retired);
+                if (status === 'changed' && result.success) recordChange(progress, userId, result.value, retired);
             }
             progress.processed++;
             if (progress.processed < progress.total && Date.now() - lastUpdate >= 8000 && !signal.aborted) {

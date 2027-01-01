@@ -38,3 +38,39 @@ it('does not start writing if a later page fails to load', async () => {
     expect(result).toMatchObject({ outcome: 'interrupted', processed: 0 });
     expect(sync).not.toHaveBeenCalled();
 });
+
+it('counts members once and keeps the usual role changes separate from optional removals', async () => {
+    const members = new Map(['1', '2', '3', '4', '5'].map((id) => [id, {}]));
+    const guild = { id: 'guild', members: { list: jest.fn().mockResolvedValue(members) } } as unknown as Guild;
+    const cleanup = [
+        { id: 'old', name: 'Old' },
+        { id: 'older', name: 'Older' },
+    ];
+    jest.spyOn(assignment, 'previewBulkRoles').mockImplementation((_, id) =>
+        Promise.resolve({
+            success: true,
+            value: {
+                selection: { kind: 'no-match' },
+                desired: [],
+                add: [],
+                remove: id === '4' ? ['old', 'current'] : id === '5' ? [] : ['old', 'older'],
+                nicknameChanged: id === '5',
+            },
+        })
+    );
+    const result = await runBulkSync(guild, { ...scope, kind: 'preview', cleanup }, new AbortController().signal, jest.fn());
+    expect(result).toMatchObject({
+        changed: 5,
+        cleanupMembers: 4,
+        impact: {
+            members: 2,
+            removals: 1,
+            nicknames: 1,
+            examples: [
+                { userId: '4', remove: ['current'] },
+                { userId: '5', remove: [], nicknameChanged: true },
+            ],
+            cleanupExamples: ['1', '2', '3'],
+        },
+    });
+});

@@ -17,7 +17,7 @@ export async function offerEnable(
     if (released?.length) {
         const names = roleMentions(released.map((role) => role.id));
         const pronoun = released.length === 1 ? 'it' : 'them';
-        note = `\n\nSir Goose will no longer add or remove ${names} during verification. Members who have ${pronoun} keep ${pronoun}.`;
+        note = `\n\nSir Goose will no longer add or remove ${names} during verification. Members keep ${pronoun} by default.`;
     }
     const receipt = (text: string) => ({
         embeds: [new EmbedBuilder().setTitle(title).setColor('Blue').setDescription(text)],
@@ -29,7 +29,7 @@ export async function offerEnable(
         new ButtonBuilder().setCustomId('enableVerification').setStyle(ButtonStyle.Success).setLabel('Enable verification')
     );
     const message = await interaction.editReply({
-        ...receipt('Verification is off. You can sync existing members after enabling it.' + note),
+        ...receipt('Verification is off. Once it’s on, you can preview changes or update existing members.' + note),
         components: [row],
     });
     const choice = await waitForButton(message, interaction.user.id);
@@ -52,7 +52,7 @@ export async function offerEnable(
             return;
         }
         enabled = true;
-        await offerBulkSync(choice, { title: 'Verification enabled' });
+        await offerBulkSync(choice, { title: 'Verification enabled', released });
     } catch (error) {
         logger.error({ guildId: choice.guild.id, error: error?.name }, 'Could not finish verification setup');
         const detail = enabled

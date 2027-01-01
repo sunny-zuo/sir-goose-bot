@@ -5,52 +5,29 @@ import { GuildConfigCache } from '#util/guildConfigCache';
 import { logger } from '#util/logger';
 import { waitForButton } from '#util/message';
 import { canManageVerification } from '#util/verificationAccess';
-import {
-    cancelAction,
-    finalSummary,
-    previewSummary,
-    privateFailures,
-    progressEmbed,
-    syncActions,
-    syncPrompt,
-    type SyncReceipt,
-} from './views';
+import { cancelAction, finalSummary, previewSummary, privateFailures, progressEmbed, syncPrompt, type SyncReceipt } from './views';
 
 // Only a scan or a write holds the server. Waiting for an admin never does.
 const activeGuilds = new Set<string>();
 
 type Prompt =
     | { kind: 'offer'; source: ChatInputCommandInteraction | ButtonInteraction; message: Message }
-    | { kind: 'preview'; source: ButtonInteraction; message: Message }
+    | { kind: 'preview'; source: ButtonInteraction; message: Message; canRemove: boolean }
     | { kind: 'retry'; source: ButtonInteraction; message: Message; retry: BulkAction };
 
-async function closePrompt(prompt: Prompt, choice: ButtonInteraction | null, receipt?: SyncReceipt) {
-    // Leave private previews and error details readable after the buttons expire.
-    if (prompt.kind !== 'offer') {
-        if (choice) await choice.update({ components: [] });
-        else if (prompt.kind === 'retry') await prompt.source.webhook.editMessage(prompt.message.id, { components: [] });
-        else await prompt.source.editReply({ components: [] });
-        return;
-    }
-    const closed = {
-        content: null,
-        embeds: [
-            new EmbedBuilder()
-                .setTitle(receipt?.title ?? 'Sync verification roles')
-                .setColor('Blue')
-                .setDescription('No roles changed. Current rules apply the next time each member syncs.'),
-        ],
-        components: [],
-    };
-    if (choice) await choice.update(closed);
-    else await prompt.source.editReply(closed);
+async function closePrompt(prompt: Prompt, choice: ButtonInteraction | null, dismissed?: EmbedBuilder) {
+    // Keep the private report readable after its buttons expire.
+    const update = dismissed ? { content: null, embeds: [dismissed], components: [] } : { components: [] };
+    if (choice) await choice.update(update);
+    else if (prompt.kind === 'retry') await prompt.source.webhook.editMessage(prompt.message.id, update);
+    else await prompt.source.editReply(update);
 }
 
 function selectedAction(prompt: Prompt, id: string, scope: BulkScope): BulkAction | undefined {
     if (prompt.kind === 'retry') return id === 'retry' ? prompt.retry : undefined;
     if (id === 'preview' && prompt.kind === 'offer') return { ...scope, kind: 'preview' };
     if (id === 'sync') return { ...scope, kind: 'sync', cleanup: [] };
-    if (id === 'cleanup' && scope.cleanup.length) return { ...scope, kind: 'sync' };
+    if (id === 'cleanup' && prompt.kind === 'preview' && prompt.canRemove) return { ...scope, kind: 'sync' };
 }
 
 export async function offerBulkSync(interaction: ChatInputCommandInteraction | ButtonInteraction, receipt?: SyncReceipt) {
@@ -58,14 +35,10 @@ export async function offerBulkSync(interaction: ChatInputCommandInteraction | B
     if (!guild) return;
     // Only the fetched collection excludes deleted roles that can linger in Discord's cache.
     const [config, available] = await Promise.all([GuildConfigCache.fetchConfig(guild.id), guild.roles.fetch()]);
-    const { embed, enabled, cleanup } = syncPrompt(config, available, receipt);
-    const offer = {
-        embeds: [embed],
-        components: enabled ? [syncActions({ cleanup, receipt, offerPreview: true })] : [],
-        attachments: [],
-    };
+    const { embed, components, cleanup, dismissed } = syncPrompt(config, available, receipt);
+    const offer = { embeds: [embed], components, attachments: [] };
     const original = await interaction.editReply(offer);
-    if (!enabled) return;
+    if (!components.length) return;
 
     let prompt: Prompt = { kind: 'offer', source: interaction, message: original };
     const scope: BulkScope = { revision: config.updatedAt?.getTime(), cleanup };
@@ -73,7 +46,8 @@ export async function offerBulkSync(interaction: ChatInputCommandInteraction | B
         const choice = await waitForButton(prompt.message, interaction.user.id);
         const action: BulkAction | undefined = choice ? selectedAction(prompt, choice.customId, scope) : undefined;
         if (!choice || !action) {
-            await closePrompt(prompt, choice, receipt).catch((err) =>
+            const showReceipt = prompt.kind === 'offer' || (prompt.kind === 'preview' && receipt && choice);
+            await closePrompt(prompt, choice, showReceipt ? dismissed : undefined).catch((err) =>
                 logger.warn({ err, guildId: guild.id }, 'Could not close bulk sync controls')
             );
             return;
@@ -81,7 +55,7 @@ export async function offerBulkSync(interaction: ChatInputCommandInteraction | B
         if (activeGuilds.has(guild.id)) {
             await choice.reply({
                 flags: MessageFlags.Ephemeral,
-                content: 'A sync or preview is already running in this server. Try again when it finishes.',
+                content: 'An update or preview is already running in this server. Try again when it finishes.',
             });
             continue;
         }
@@ -90,7 +64,11 @@ export async function offerBulkSync(interaction: ChatInputCommandInteraction | B
         try {
             // /verifyall uses a separate private preview. Its sync still runs on the public command message.
             const publicMessage = !receipt && action.kind !== 'retry' ? original : undefined;
-            result = await runAction(guild, choice, action, publicMessage, prompt.kind === 'preview');
+            result = await runAction(guild, choice, action, {
+                publicMessage,
+                fromPreview: prompt.kind === 'preview',
+                kept: action.kind === 'sync' && !action.cleanup.length ? cleanup : [],
+            });
         } finally {
             activeGuilds.delete(guild.id);
         }
@@ -114,15 +92,19 @@ export async function offerBulkSync(interaction: ChatInputCommandInteraction | B
                 prompt = { kind: 'offer', source: choice, message };
                 continue;
             }
-            const ready = result.outcome === 'complete';
+            if (result.outcome !== 'complete') {
+                await choice.editReply({ content: null, embeds: [finalSummary(result, action)], components: [] });
+                return;
+            }
+            const preview = previewSummary(result, cleanup);
             const message = await choice.editReply({
                 content: null,
                 allowedMentions: { parse: [] },
-                embeds: [ready ? previewSummary(result, cleanup) : finalSummary(result, action)],
-                components: ready ? [syncActions({ cleanup, receipt, offerPreview: false })] : [],
+                embeds: [preview.embed],
+                components: preview.components,
             });
-            if (!ready) return;
-            prompt = { kind: 'preview', source: choice, message };
+            if (!preview.components.length) return;
+            prompt = { kind: 'preview', source: choice, message, canRemove: preview.canRemove };
             continue;
         }
 
@@ -140,8 +122,7 @@ async function runAction(
     guild: Guild,
     choice: ButtonInteraction,
     action: BulkAction,
-    publicMessage: Message | undefined,
-    fromPreview: boolean
+    { publicMessage, fromPreview, kept }: { publicMessage?: Message; fromPreview: boolean; kept: BulkScope['cleanup'] }
 ) {
     const preview = action.kind === 'preview';
     if (preview && publicMessage) {
@@ -170,7 +151,7 @@ async function runAction(
         !guildRoleRules(current, roles, { cleanup: action.cleanup }).success
     ) {
         await choice.editReply({
-            content: 'Roles, permissions or verification settings changed. Review the rules again before syncing.',
+            content: 'Roles, permissions or verification settings changed. Review the rules before updating roles.',
             embeds: [],
             components: [],
         });
@@ -199,7 +180,7 @@ async function runAction(
     };
     try {
         const result = await runBulkSync(guild, action, controller.signal, (progress) => update(progressEmbed(progress, action)));
-        if (!preview) await update(finalSummary(result, action), true);
+        if (!preview) await update(finalSummary(result, action, kept), true);
         return result;
     } finally {
         collector.stop();
