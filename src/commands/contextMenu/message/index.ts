@@ -1,3 +1,4 @@
+import { EditRoleButtons } from './editRoleButtons';
 import { PinMessage } from './pinMessage';
 
-export default [PinMessage];
+export default [PinMessage, EditRoleButtons];

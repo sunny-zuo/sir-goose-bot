@@ -18,6 +18,14 @@ Sir Goose is built using discord.js v14, with full support for slash commands an
 
 -   **And more!** Use `/help` for a full list of commands.
 
+## Button roles
+
+With **Manage Server** and **Manage Roles**, run `/buttonrole create` in the channel where members should pick roles. Choose up to 25 roles and optionally write a message. Only you see the preview until you choose **Post**.
+
+Select a button in the preview to move it, swap it with one in a full row, or remove it. **Start row here** moves that button and everything to its right to a new row. For example, in `Math · CS · 2028 · 2029`, select **2028** to put both years on their own row. Choose **Done** to return to the preview.
+
+To change an existing post, open its message menu and choose **Apps → Edit role buttons**, or use `/buttonrole edit` with the message link or ID. **Save changes** updates the original post. Removing a button leaves members’ current roles alone.
+
 ## Verification role management
 
 Sir Goose uses the first matching rule. A sync can remove a role someone assigned manually, so use dedicated verification roles. For unverified members, both `/verifyall` and `/verifycheck` only add missing unverified roles. [See examples, override precedence and the rollout checklist](docs/verification-roles.md).

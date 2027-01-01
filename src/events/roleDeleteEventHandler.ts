@@ -4,8 +4,7 @@ import { Role } from 'discord.js';
 import { Modlog } from '#util/modlog';
 import { GuildConfigCache } from '#util/guildConfigCache';
 import { logger } from '#util/logger';
-import ButtonRoleModel from '#models/buttonRole.model';
-import { updateRoleButton, roleButtonId, roleButtonRows } from '#util/messageComponents';
+import { refreshRolePosts } from '#src/interactions/buttonRoles/posts';
 
 export class RoleDeleteEventHandler {
     readonly eventName = 'roleDelete';
@@ -14,7 +13,7 @@ export class RoleDeleteEventHandler {
 
     async execute(deletedRole: Role): Promise<void> {
         await this.checkVerificationRules(deletedRole);
-        await this.updateButtonRolePrompts(deletedRole);
+        await refreshRolePosts(deletedRole, 'delete');
     }
 
     /**
@@ -41,29 +40,6 @@ export class RoleDeleteEventHandler {
                 `The role \`${deletedRole.name}\` was setup to be one of the roles assigned in the server's verification rules, but is now deleted. Please update the verification rules!`,
                 'Red'
             );
-        }
-    }
-
-    async updateButtonRolePrompts(deletedRole: Role): Promise<void> {
-        const guild = deletedRole.guild;
-
-        const prompts = await ButtonRoleModel.find({ guildId: guild.id, 'roles.id': deletedRole.id });
-        if (!prompts || !prompts.length) return;
-
-        for (const prompt of prompts) {
-            prompt.roles = prompt.roles.filter((r) => r.id !== deletedRole.id);
-            await prompt.save();
-
-            const promptChannel = await guild.channels.fetch(prompt.channelId).catch(() => null);
-            if (!promptChannel || !promptChannel.isTextBased()) continue;
-
-            const promptMessage = await promptChannel.messages.fetch(prompt.messageId);
-            if (!promptMessage) continue;
-
-            const rows = roleButtonRows(promptMessage.components);
-            if (rows && updateRoleButton(rows, roleButtonId(deletedRole.id, prompt.id), null)) {
-                await promptMessage.edit({ components: rows });
-            }
         }
     }
 }

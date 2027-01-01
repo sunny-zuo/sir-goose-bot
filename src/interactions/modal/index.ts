@@ -1,4 +1,5 @@
+import { CreateRoleButtons } from './createRoleButtons';
 import { VerifyRulesModalSubmitInteractionHandler } from './verifyRulesModalSubmitInteractionHandler';
 import { VerifyOverrideModalSubmitInteractionHandler } from './verifyOverrideModalSubmitInteractionHandler';
 
-export default [VerifyRulesModalSubmitInteractionHandler, VerifyOverrideModalSubmitInteractionHandler];
+export default [CreateRoleButtons, VerifyRulesModalSubmitInteractionHandler, VerifyOverrideModalSubmitInteractionHandler];
