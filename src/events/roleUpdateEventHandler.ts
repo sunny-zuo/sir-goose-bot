@@ -3,9 +3,8 @@ import Client from '#src/Client';
 import { Role, inlineCode } from 'discord.js';
 import { Modlog } from '#util/modlog';
 import GuildConfigModel from '#models/guildConfig.model';
-import ButtonRoleModel from '#models/buttonRole.model';
+import { refreshRolePosts } from '#src/interactions/buttonRoles/posts';
 import { logger } from '#util/logger';
-import { roleButtonRows, roleButtonId, updateRoleButton } from '#util/messageComponents';
 import { RoleCreateEventHandler } from './roleCreateEventHandler';
 
 export class RoleUpdateEventHandler {
@@ -16,7 +15,7 @@ export class RoleUpdateEventHandler {
     async execute(oldRole: Role, newRole: Role): Promise<void> {
         await this.updateVerificationRules(oldRole, newRole);
         await this.checkPseudoNewRoleCreation(oldRole, newRole);
-        await this.updateButtonRolePrompts(oldRole, newRole);
+        if (oldRole.name !== newRole.name) await refreshRolePosts(newRole, 'rename');
     }
 
     async updateVerificationRules(oldRole: Role, newRole: Role): Promise<void> {
@@ -60,39 +59,5 @@ export class RoleUpdateEventHandler {
 
         // process this as if it was a new role
         await RoleCreateEventHandler.checkNewRoleRuleUpdate(this.eventName, newRole);
-    }
-
-    async updateButtonRolePrompts(oldRole: Role, newRole: Role): Promise<void> {
-        if (oldRole.name === newRole.name) return;
-        const guild = newRole.guild;
-
-        const prompts = await ButtonRoleModel.find({ guildId: guild.id, 'roles.id': oldRole.id });
-        if (!prompts || !prompts.length) return;
-
-        for (const prompt of prompts) {
-            logger.info(
-                {
-                    event: { name: this.eventName },
-                    role: { id: newRole.id, oldName: oldRole.name, newName: newRole.name },
-                    guild: { id: guild.id },
-                    document: { id: prompt._id },
-                },
-                'Updating renamed role in button role prompt'
-            );
-
-            prompt.roles.find((r) => r.id === oldRole.id)!.name = newRole.name;
-            await prompt.save();
-
-            const promptChannel = await guild.channels.fetch(prompt.channelId).catch(() => null);
-            if (!promptChannel || !promptChannel.isTextBased()) continue;
-
-            const promptMessage = await promptChannel.messages.fetch(prompt.messageId);
-            if (!promptMessage) continue;
-
-            const rows = roleButtonRows(promptMessage.components);
-            if (rows && updateRoleButton(rows, roleButtonId(oldRole.id, prompt.id), newRole.name)) {
-                await promptMessage.edit({ components: rows });
-            }
-        }
     }
 }
