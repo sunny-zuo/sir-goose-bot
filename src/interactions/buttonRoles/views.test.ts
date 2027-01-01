@@ -4,7 +4,7 @@ import { initialRows } from './layout';
 import { preview } from './views';
 
 const name = (id: string) => (id === '1' ? 'CS' : '🪿'.repeat(50));
-const settings = { editing: true, version: 2, canUndo: false };
+const settings = { editing: { url: 'https://discord.com/post', changed: true }, version: 2, canUndo: false };
 
 it('serializes a required role picker, optional text and a row-aware add form', () => {
     const create = createForm().toJSON();
@@ -26,7 +26,9 @@ it('serializes a required role picker, optional text and a row-aware add form', 
         { component: { type: ComponentType.RoleSelect, max_values: 5 } },
     ]);
     const almostFull = initialRows(Array.from({ length: 24 }, (_, i) => String(i)));
-    expect(addRolesForm('add', almostFull, name).toJSON().components[1]).toMatchObject({ component: { max_values: 1 } });
+    const lastSpace = addRolesForm('add', almostFull, name).toJSON();
+    expect(lastSpace.title).toBe('Add a role to row 5');
+    expect(lastSpace.components).toMatchObject([{ component: { type: ComponentType.RoleSelect, max_values: 1 } }]);
     expect(editTextForm('text', 'Pick a year').toJSON().components[0]).toMatchObject({ component: { value: 'Pick a year' } });
     const long = editTextForm('text', 'X'.repeat(4096)).toJSON();
     expect(long.components[0]).not.toHaveProperty('component.value');

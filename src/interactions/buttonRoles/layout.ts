@@ -24,13 +24,21 @@ export function addTargets(rows: Layout) {
     return targets;
 }
 
-export function addRoles(rows: Layout, index: number, ids: readonly string[]): Layout | string {
-    const target = addTargets(rows).find((t) => t.index === index);
-    if (!target || ids.length > target.space) return `Those roles won’t fit in row ${index + 1}. Choose fewer roles or a different row.`;
+export function addRoles(rows: Layout, index: number, ids: readonly string[], label = (id: string) => id): Layout | string {
     if (!ids.length) return 'Choose at least one role.';
+    for (const id of ids) {
+        const { row } = locate(rows, id);
+        if (row !== -1) return `${label(id)} already has a button in row ${row + 1}.`;
+    }
+    const target = addTargets(rows).find((t) => t.index === index);
+    if (!target) return 'Choose a row with room for another button.';
+    if (ids.length > target.space) {
+        const room = target.space === 1 ? '1 space' : `${target.space} spaces`;
+        return `Row ${index + 1} has ${room} left. Choose fewer roles or a different row.`;
+    }
     const next = [...rows];
     next[index] = [...(rows[index] ?? []), ...ids];
-    return validLayout(next) ? next : 'Each role can only appear once. Choose roles that aren’t already on the post.';
+    return validLayout(next) ? next : 'Choose each role only once.';
 }
 
 export function locate(rows: Layout, id: string) {
@@ -48,7 +56,8 @@ export function destinations(rows: Layout, id: string) {
         for (let position = 0; position < buttons.length; position++) options.push({ row, position, swap });
         if (!swap) options.push({ row, position: buttons.length, swap });
     }
-    if (rows.length < MAX_ROWS && (rows[source].length > 1 || source < rows.length - 1)) {
+    // Moving a one-button row to the bottom frees its original row.
+    if (rows[source].length === 1 ? source < rows.length - 1 : rows.length < MAX_ROWS) {
         options.push({ row: rows.length, position: 0, swap: false });
     }
     return options;

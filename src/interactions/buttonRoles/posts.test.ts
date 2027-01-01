@@ -87,7 +87,22 @@ function setup() {
         message.components = publicRoleButtons(original.rows, doc.id, doc.roles);
         return doc;
     }
-    return { member, guild, roles, channel, message, existing, compare };
+    async function click(args: string) {
+        const editReply = jest.fn();
+        const interaction = {
+            inCachedGuild: () => true,
+            guild,
+            member,
+            message,
+            channelId: 'channel',
+            deferReply: jest.fn(),
+            editReply,
+        };
+        await new ButtonRole({} as Client).execute(interaction as unknown as ButtonInteraction, args);
+        expect(editReply).toHaveBeenCalledTimes(1);
+        return editReply.mock.calls[0][0].embeds[0].toJSON().description;
+    }
+    return { member, guild, roles, channel, message, existing, compare, click };
 }
 
 it('stores the real message and full names, enforces exactly 50 posts and never inserts a placeholder', async () => {
@@ -131,7 +146,7 @@ it('revalidates the actor, roles, channel access, duplicates and nonempty layout
 });
 
 it('reads actual row breaks and edits the same message, retaining IDs that still toggle the correct roles', async () => {
-    const { member, guild, channel, message, existing, roles } = setup();
+    const { member, channel, message, existing, roles, click } = setup();
     const doc = await existing();
     expect(await loadPost(member, 'posted')).toMatchObject({ draft: original });
     expect(await savePost(member, 'another-channel', next, target)).toBe(message);
@@ -141,24 +156,49 @@ it('reads actual row breaks and edits the same message, retaining IDs that still
     expect(payload.embeds[0].toJSON().description).toBe(next.message);
     expect(payload.components[1].toJSON().components[0].custom_id).toBe(roleButtonId('2', doc.id));
     expect((await ButtonRoleModel.findById(doc.id).orFail()).roles.map((r) => r.id)).toEqual(['1', '4', '2']);
-    const click = {
-        inCachedGuild: () => true,
-        guild,
-        member,
-        message,
-        channelId: 'channel',
-        deferReply: jest.fn(),
-        editReply: jest.fn(),
-    } as unknown as ButtonInteraction;
-    const toggle = new ButtonRole({} as Client);
-    const press = (roleId: string) => toggle.execute(click, JSON.stringify({ roleId, _id: doc.id }));
-    await press('2');
+    const press = (roleId: string) => click(JSON.stringify({ roleId, _id: doc.id }));
+    expect(await press('2')).toContain('added');
     expect(member.roles.add).toHaveBeenCalledWith(roles.get('2'));
     member.roles.cache.set('2', roles.get('2') as Role);
-    await press('2');
+    expect(await press('2')).toContain('removed');
     expect(member.roles.remove).toHaveBeenCalledWith(roles.get('2'));
-    await press('3');
+    expect(await press('3')).toMatch(/no longer available/);
     expect(member.roles.add).toHaveBeenCalledTimes(1);
+});
+
+it('answers invalid or copied buttons without granting a role', async () => {
+    const { member, message, existing, click } = setup();
+    const doc = await existing();
+    const args = JSON.stringify({ roleId: '1', _id: doc.id });
+    for (const invalid of ['{', 'null', '{}', '{"roleId":"1","_id":"bad"}']) {
+        expect(await click(invalid)).toMatch(/no longer available/);
+    }
+    message.id = 'other';
+    expect(await click(args)).toMatch(/no longer available/);
+    expect(member.roles.add).not.toHaveBeenCalled();
+    expect(member.roles.remove).not.toHaveBeenCalled();
+});
+
+it('answers even when Discord refuses or cannot confirm a member role change', async () => {
+    const { member, guild, existing, click } = setup();
+    const doc = await existing();
+    const args = JSON.stringify({ roleId: '1', _id: doc.id });
+    guild.roles.fetch.mockRejectedValueOnce({ code: RESTJSONErrorCodes.UnknownRole });
+    expect(await click(args)).toMatch(/no longer available/);
+    jest.mocked(member.roles.add)
+        .mockRejectedValueOnce({ code: RESTJSONErrorCodes.MissingPermissions })
+        .mockRejectedValueOnce(new Error('timeout'));
+    expect(await click(args)).toMatch(/permissions/);
+    expect(await click(args)).toMatch(/Check your roles/);
+});
+
+it('skips both writes if the proposed edit already matches the post', async () => {
+    const { member, message, existing } = setup();
+    await existing();
+    const save = jest.spyOn(ButtonRoleModel.prototype, 'save');
+    expect(await savePost(member, 'channel', original, target)).toBe(message);
+    expect(message.edit).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
 });
 
 it('refuses edits if the post was replaced, moved, changed or is outside the admin’s view', async () => {

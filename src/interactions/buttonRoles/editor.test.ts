@@ -15,6 +15,7 @@ import { ButtonRole } from '#commands/chat/utility/buttonrole';
 import { EditRoleButtons } from '#commands/contextMenu/message/editRoleButtons';
 import { CreateRoleButtons } from '../modal/createRoleButtons';
 import { DEFAULT_MESSAGE } from './forms';
+import type { preview } from './views';
 import { BUTTON_ROLE_PERMISSIONS, loadPost, savePost } from './posts';
 
 // discord.js imports node:timers directly. Let the expiry test control its clock.
@@ -86,15 +87,25 @@ function session() {
         return choice;
     };
     let sequence = 0;
+    function control(action: string) {
+        const current: ReturnType<typeof preview> = display.mock.calls.at(-1)![0];
+        for (const component of current.components) {
+            const row = component.toJSON();
+            if (row.type !== ComponentType.ActionRow) continue;
+            for (const item of row.components) {
+                if ('custom_id' in item && item.custom_id.endsWith(`:${action}`)) return item;
+            }
+        }
+        throw Error(`Missing control ${action}`);
+    }
     async function press(action: string, overrides: Record<string, unknown> = {}) {
-        const customId = view()
-            .match(new RegExp(`roleDraft:\\d+:${action}"`))?.[0]
-            .slice(0, -1);
-        if (!customId) throw Error(`Missing control ${action}: ${view()}`);
-        return presses(customId, overrides);
+        const item = control(action);
+        expect(item.disabled).not.toBe(true);
+        return presses(item.custom_id, overrides);
     }
     return {
         entry,
+        control,
         display,
         view,
         press,
@@ -106,7 +117,7 @@ function session() {
 beforeEach(() => {
     jest.clearAllMocks();
     jest.mocked(savePost).mockResolvedValue({ url: 'https://discord.com/post' });
-    (loadPost as jest.Mock).mockResolvedValue({ draft: original });
+    (loadPost as jest.Mock).mockResolvedValue({ draft: original, message: { id: '123', url: 'https://discord.com/original' } });
 });
 afterEach(() => {
     jest.useRealTimers();
@@ -185,6 +196,50 @@ it.each(['menu', 'slash'])('edits in place from the %s command and supports undo
     expect(original.rows).toEqual([['3', '1'], ['2']]);
 });
 
+it('only enables Save changes for a different post, including after undo and moves back into place', async () => {
+    const { entry, control, press, view } = session();
+    const result = new EditRoleButtons(bot).execute(entry as unknown as MessageContextMenuCommandInteraction);
+    await setImmediate();
+    expect(view()).toContain('https://discord.com/original');
+    expect(control('publish').disabled).toBe(true);
+    await press('text');
+    await press('text', { fields: fields([], original.message) });
+    expect(control('undo').disabled).toBe(true);
+    await press('role:1');
+    await press('left');
+    await press('right');
+    await press('done');
+    expect(control('publish').disabled).toBe(true);
+    await press('undo');
+    expect(control('publish').disabled).toBe(false);
+    await press('undo');
+    expect(control('publish').disabled).toBe(true);
+    await press('cancel');
+    await result;
+    expect(savePost).not.toHaveBeenCalled();
+});
+
+it('adds to the only available row without asking for a row selection', async () => {
+    const { entry, start, press } = session();
+    entry.fields = fields(['1', '2', '3', '4', '5']);
+    entry.guild.roles.cache.set('6', { id: '6', name: 'Events', editable: true });
+    const result = start();
+    await setImmediate();
+    const form = await press('add');
+    expect(form.showModal.mock.calls[0][0].toJSON().title).toBe('Add roles to row 2');
+    const noRow = jest.fn();
+    await press('add', { fields: { ...fields(['6']), getStringSelectValues: noRow } });
+    expect(noRow).not.toHaveBeenCalled();
+    await press('publish');
+    await result;
+    expect(savePost).toHaveBeenCalledWith(
+        entry.member,
+        'channel',
+        expect.objectContaining({ rows: [['1', '2', '3', '4', '5'], ['6']] }),
+        undefined
+    );
+});
+
 it('leaves the draft usable when a form is closed, rejected or stale and discards on cancel', async () => {
     const { start, press, presses, view } = session();
     const result = start();
@@ -196,7 +251,7 @@ it('leaves the draft usable when a form is closed, rejected or stale and discard
     expect(stale.reply).toHaveBeenCalledWith(expect.objectContaining({ flags: MessageFlags.Ephemeral }));
     await press('add');
     await press('add', { fields: fields(['2']) });
-    expect(view()).toContain('only appear once');
+    expect(view()).toContain('<@&2> already has a button in row 1');
     expect(view()).toContain('New text');
     expect(view()).not.toContain('Co-op');
     await press('cancel');

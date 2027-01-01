@@ -13,7 +13,7 @@ import { addTargets, destinations, Draft, Layout, locate, MAX_ROWS } from './lay
 interface Preview {
     draft: Draft;
     version: number;
-    editing: boolean;
+    editing?: { url: string; changed: boolean };
     canUndo: boolean;
     selected?: string;
     notice?: string;
@@ -30,7 +30,8 @@ function moveMenu(customId: string, rows: Layout, selected: string, label: (id: 
     choices.forEach(({ row, position, swap }, index) => {
         const value = String(index);
         if (row === rows.length) {
-            menu.addOptions({ value, label: `New row · Only ${label(selected)}` });
+            const alone = rows.some((buttons) => buttons.length === 1 && buttons[0] === selected);
+            menu.addOptions({ value, label: alone ? 'Move row to the bottom' : `New row · Only ${label(selected)}` });
             return;
         }
         const buttons = rows[row];
@@ -87,8 +88,9 @@ export function preview(view: Preview, name: (id: string) => string) {
         );
     } else {
         instruction = rows.length ? 'Choose a button to move or remove it.' : 'Add at least one role to post.';
+        if (editing) instruction += ` [View original post](${editing.url})`;
         actions.addComponents(
-            button('publish', editing ? 'Save changes' : 'Post', !rows.length, ButtonStyle.Success),
+            button('publish', editing ? 'Save changes' : 'Post', !rows.length || editing?.changed === false, ButtonStyle.Success),
             button('add', 'Add roles', !addTargets(rows).length),
             button('text', 'Edit text'),
             button('undo', 'Undo', !canUndo),

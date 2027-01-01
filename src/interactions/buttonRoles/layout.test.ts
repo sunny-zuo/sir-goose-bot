@@ -51,12 +51,20 @@ it('offers exact swaps on a full grid and declines unavailable actions', () => {
     expect(changeRole([['A', 'B']], 'A', 'split')).toEqual([['A', 'B']]);
 });
 
+it('can move a single-button row to the bottom even with five rows', () => {
+    const rows = [['A'], ['B'], ['C'], ['D'], ['E']];
+    const last = destinations(rows, 'A').length - 1;
+    const result = changeRole(rows, 'A', last);
+    expect(result).toEqual([['B'], ['C'], ['D'], ['E'], ['A']]);
+    expect(destinations(result, 'A').every((option) => option.row < 5)).toBe(true);
+});
+
 it('keeps additions in the chosen row and rejects the whole selection on duplicates or overflow', () => {
     const rows = [['A', 'B', 'C', 'D'], ['E']];
     expect(addRoles(rows, 1, ['G', 'F'])).toEqual([rows[0], ['E', 'G', 'F']]);
     expect(addRoles(rows, 2, ['F'])).toEqual([...rows, ['F']]);
-    expect(addRoles(rows, 0, ['G', 'F'])).toMatch(/won’t fit/);
-    expect(addRoles(rows, 1, ['G', 'C'])).toMatch(/once/);
+    expect(addRoles(rows, 0, ['G', 'F'])).toMatch(/Row 1 has 1 space/);
+    expect(addRoles(rows, 1, ['G', 'C'])).toMatch(/C already has a button in row 1/);
     expect(addRoles(rows, 1, ['F', 'F'])).toMatch(/once/);
     expect(addRoles(rows, 1, [])).toMatch(/at least one/);
     expect(validLayout([[]])).toBe(false);

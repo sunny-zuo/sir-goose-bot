@@ -135,6 +135,7 @@ export async function savePost(member: GuildMember, channelId: string, draft: Dr
         if (!isDeepStrictEqual(post.draft, target.original)) {
             return { error: 'Someone changed this post. Open **Edit role buttons** on the message to start from the latest version.' };
         }
+        if (isDeepStrictEqual(post.draft, draft)) return post.message;
         return replacePost(post, draft, roles);
     }
 
