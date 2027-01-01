@@ -7,7 +7,7 @@ import {
     MessageFlags,
     ModalSubmitInteraction,
 } from 'discord.js';
-import { offerBulkSync } from '#commands/chat/verification/verifyall';
+import { offerBulkSync } from '../bulkSync/flow';
 import { reviewRules, RuleDraft, saveRules } from '#services/ruleImport';
 import { logger } from '#util/logger';
 import { catchUnknownMessage } from '#util/message';

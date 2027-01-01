@@ -28,7 +28,7 @@ To change an existing post, open its message menu and choose **Apps → Edit rol
 
 ## Verification role management
 
-Sir Goose uses the first matching rule. A sync can remove a role someone assigned manually, so use dedicated verification roles. For unverified members, both `/verifyall` and `/verifycheck` only add missing unverified roles. [See examples, override precedence and the rollout checklist](docs/verification-roles.md).
+Sir Goose uses the first matching rule. A sync can remove a role someone assigned manually, so use dedicated verification roles. Use **Preview changes** in `/verifyall` or after saving rules to review the impact privately. For unverified members, both `/verifyall` and `/verifycheck` only add missing unverified roles. [See examples, override precedence and the rollout checklist](docs/verification-roles.md).
 
 Use the [rule builder](https://sebot.sunnyzuo.com/) to choose departments, order rules and set **Unverified roles**. Start with the current JSON from `/verifyrules`. In **Update Rules**, paste the export or upload a JSON file to [preview the changes](docs/verification-roles.md#changing-rules) privately. Preview your own roles during setup or test another member once verification is on. Saving and syncing are separate steps. The [guide for AI assistants](https://sebot.sunnyzuo.com/llms.txt) includes department mappings and sample rules.
 

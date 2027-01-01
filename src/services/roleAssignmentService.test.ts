@@ -12,7 +12,7 @@ import VerificationOverrideModel, { OverrideScope } from '#models/verificationOv
 import type Client from '#src/Client';
 import { GuildConfigCache } from '#util/guildConfigCache';
 import { Modlog } from '#util/modlog';
-import { assignAllRoles, assignGuildRoles, assignmentStatus, previewGuildRoles } from './roleAssignmentService';
+import { assignAllRoles, assignGuildRoles, assignmentStatus, previewBulkRoles, previewGuildRoles } from './roleAssignmentService';
 import * as imports from './customImports';
 import { verifiedProfile } from './verificationIdentity';
 import { createOverrides, deleteOverride, findActiveOverride } from './verificationOverrides';
@@ -507,6 +507,24 @@ describe('verification adapter', () => {
         expect(await assignAllRoles(client, discordId, { onResult })).toMatchObject({ changed: 1, noMatch: 1 });
         expect(onResult).toHaveBeenCalledWith(guildId, { name: 'CS Club', noMatch: true });
         expect(await assignAllRoles(client, discordId)).toMatchObject({ unchanged: 1, noMatch: 1 });
+    });
+
+    it('counts a planned nickname without changing or returning profile names in a bulk preview', async () => {
+        const { guild, member, fetch, add, remove } = discord('verified', 'SE');
+        await UserModel.create({ ...profile, givenName: 'Sample', surname: 'Private' });
+        await GuildConfigModel.updateOne({ guildId }, { $set: { 'verificationRules.renameType': 'FULL_NAME' } });
+        const revision = (await GuildConfigCache.fetchConfig(guildId, true)).updatedAt?.getTime();
+        const request = { kind: 'bulk', revision, cleanup: [] } as const;
+        fetch.mockRejectedValueOnce(new Error('read failed'));
+        const planned = await previewBulkRoles(guild, discordId, request);
+        expect(planned).toMatchObject({ success: true, value: { add: [], remove: [], nicknameChanged: true } });
+        expect(JSON.stringify(planned)).not.toMatch(/Sample|Private/);
+        expect(fetch).toHaveBeenLastCalledWith({ user: discordId, force: true });
+        expect(add).not.toHaveBeenCalled();
+        expect(remove).not.toHaveBeenCalled();
+        expect(member.setNickname).not.toHaveBeenCalled();
+        expect(await assignGuildRoles(guild, discordId, request)).toEqual(planned);
+        expect(member.setNickname).toHaveBeenCalledWith('Sample Private');
     });
 
     it('keeps a successful result if the optional nickname or log update fails', async () => {
